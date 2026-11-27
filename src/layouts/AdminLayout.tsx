@@ -103,12 +103,9 @@ export const RequireAdmin: React.FC<{ children: React.ReactNode }> = ({ children
             </div>
           </div>
 
-          <div className="pt-10 border-t border-white/15 flex items-center justify-between text-xs text-white/80">
-            <Link to="/kuis-pg" className="hover:text-white hover:underline underline-offset-4">
-              Kuis Pilihan Ganda
-            </Link>
+          <div className="pt-10 border-t border-white/15 flex items-center justify-end text-xs text-white/80">
             <Link to="/" className="hover:text-white hover:underline underline-offset-4">
-              Kembali ke Halaman Masuk
+              Kembali ke Halaman Awal
             </Link>
           </div>
         </aside>
@@ -219,10 +216,10 @@ export const RequireAdmin: React.FC<{ children: React.ReactNode }> = ({ children
               Keluar &amp; Ganti Akun
             </button>
             <Link
-              to="/join"
+              to="/"
               className="py-2.5 px-4 rounded-lg border border-slate-300 text-slate-700 text-sm font-semibold hover:bg-slate-50 transition-colors"
             >
-              Portal Mahasiswa
+              Halaman Awal
             </Link>
           </div>
         </div>

@@ -14,10 +14,6 @@ import { TeamsManagementPage } from './pages/admin/TeamsManagementPage';
 import { PretestProjectorPage } from './pages/projector/PretestProjectorPage';
 import { ProjectorPage } from './pages/projector/ProjectorPage';
 import { ResultsPage } from './pages/results/ResultsPage';
-import { JoinPage } from './pages/student/JoinPage';
-import { PlayPage } from './pages/student/PlayPage';
-import { PretestPlayPage } from './pages/student/PretestPlayPage';
-import { UlumulQuranQuizPage } from './pages/student/UlumulQuranQuizPage';
 
 export default function App() {
   if (!isFirebaseConfigured) {
@@ -39,10 +35,6 @@ export default function App() {
             <Route path="/admin/control/:id" element={<RequireAdmin><ControlCenterPage /></RequireAdmin>} />
             <Route path="/present/:id" element={<ProjectorPage />} />
             <Route path="/pretest/present/:id" element={<PretestProjectorPage />} />
-            <Route path="/join" element={<JoinPage />} />
-            <Route path="/kuis-pg" element={<UlumulQuranQuizPage />} />
-            <Route path="/play/:id" element={<PlayPage />} />
-            <Route path="/pretest/play/:id" element={<PretestPlayPage />} />
             <Route path="/results/:id" element={<ResultsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

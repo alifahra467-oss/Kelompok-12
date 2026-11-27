@@ -5,6 +5,7 @@
   --font-sans: "Plus Jakarta Sans", "Noto Sans Arabic", system-ui, sans-serif;
   --font-mono: "Plus Jakarta Sans", "Noto Sans Arabic", system-ui, sans-serif;
   --font-arabic: "Plus Jakarta Sans", "Noto Sans Arabic", system-ui, sans-serif;
+  --font-editorial: "Playfair Display", Georgia, serif;
 
   --color-navy-deep: #0E2142;
   --color-navy-stage: #08142A;
@@ -27,6 +28,10 @@
 
   h1, h2, h3, .font-display {
     font-family: var(--font-sans);
+  }
+
+  .font-editorial {
+    font-family: var(--font-editorial);
   }
 
   .tabular-nums {
