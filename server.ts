@@ -8,6 +8,11 @@ import {
   ULUMUL_QURAN_QUESTIONS,
   getPublicUlumulQuranQuestions,
 } from './src/lib/ulumulQuranQuestions.ts';
+import {
+  createDefaultNadiaQuizDeck,
+  sanitizeNadiaQuizDeck,
+  type NadiaQuizDeck,
+} from './src/lib/nadiaQuizData.ts';
 
 dotenv.config();
 
@@ -426,6 +431,47 @@ async function startServer() {
     studentCheckins = studentCheckins.filter((item) => item.checkinId !== checkinId);
     persistCheckins();
     res.json({ ok: true });
+  });
+
+  // Kelompok 12 Quizizz Bank (13 Soal Nadia + editable custom questions, explanations & per-question settings)
+  const kelompok12QuizFile = path.join(__dirname, 'data', 'kelompok12_quiz.json');
+  let kelompok12QuizDeck: NadiaQuizDeck = createDefaultNadiaQuizDeck();
+  try {
+    if (fs.existsSync(kelompok12QuizFile)) {
+      const parsed = JSON.parse(fs.readFileSync(kelompok12QuizFile, 'utf8')) as unknown;
+      kelompok12QuizDeck = sanitizeNadiaQuizDeck(parsed);
+    }
+  } catch {
+    kelompok12QuizDeck = createDefaultNadiaQuizDeck();
+  }
+
+  const persistKelompok12Quiz = (deck: NadiaQuizDeck) => {
+    kelompok12QuizDeck = deck;
+    try {
+      fs.mkdirSync(path.dirname(kelompok12QuizFile), { recursive: true });
+      fs.writeFileSync(kelompok12QuizFile, JSON.stringify(deck, null, 2), 'utf8');
+    } catch {
+      // Non-blocking in ephemeral container filesystems
+    }
+  };
+
+  app.get('/api/kelompok12/quiz', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ deck: kelompok12QuizDeck });
+  });
+
+  app.put('/api/kelompok12/quiz', (req, res) => {
+    const incoming = req.body?.deck ?? req.body;
+    const sanitized = sanitizeNadiaQuizDeck(incoming);
+    sanitized.updatedAtMs = Date.now();
+    persistKelompok12Quiz(sanitized);
+    res.json({ ok: true, deck: sanitized });
+  });
+
+  app.post('/api/kelompok12/quiz/reset', (_req, res) => {
+    const resetDeck = createDefaultNadiaQuizDeck();
+    persistKelompok12Quiz(resetDeck);
+    res.json({ ok: true, deck: resetDeck });
   });
 
   if (process.env.NODE_ENV === 'production') {

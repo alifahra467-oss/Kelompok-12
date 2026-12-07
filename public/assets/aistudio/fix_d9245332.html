@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tema 2 - Modern Midnight Navy</title>
+  <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@700&family=Playfair+Display:wght@700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body, html {
+      width: 100%; height: 100%;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      background: radial-gradient(circle at 50% 45%, #0e3a5e 0%, #07223a 60%, #041524 100%);
+      color: #ffffff;
+      overflow: hidden;
+    }
+    .hero-cover {
+      position: relative; width: 100vw; height: 100vh;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 2rem; text-align: center;
+    }
+    .frame-border {
+      position: absolute; inset: 1.25rem;
+      border: 1.5px solid rgba(229, 185, 76, 0.25); border-radius: 20px; pointer-events: none; z-index: 2;
+    }
+    .bg-watermark {
+      position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      width: min(72vw, 540px); height: min(72vw, 540px);
+      opacity: 0.12; pointer-events: none; z-index: 1;
+    }
+    .bg-watermark svg { width: 100%; height: 100%; }
+    .content-wrapper {
+      position: relative; z-index: 3; max-width: 880px; width: 100%;
+      display: flex; flex-direction: column; align-items: center; gap: 1.25rem;
+    }
+    .badge {
+      padding: 0.45rem 1.25rem; background: rgba(229, 185, 76, 0.14);
+      border: 1px solid rgba(229, 185, 76, 0.45); border-radius: 999px;
+      font-size: 0.82rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #f3cf73;
+    }
+    .main-title {
+      font-family: 'Playfair Display', serif; font-size: clamp(2.2rem, 5vw, 3.8rem);
+      font-weight: 800; line-height: 1.18; color: #ffffff;
+    }
+    .main-title span {
+      display: block;
+      background: linear-gradient(135deg, #7cc4ff 0%, #e5b94c 100%);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .divider {
+      width: 90px; height: 4px; border-radius: 99px;
+      background: linear-gradient(90deg, #38a3f8, #e5b94c);
+    }
+    .group-card {
+      margin-top: 0.5rem; width: 100%; max-width: 760px;
+      background: rgba(11, 45, 74, 0.65); backdrop-filter: blur(14px);
+      border: 1px solid rgba(124, 196, 255, 0.22); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+      border-radius: 20px; padding: 1.6rem 2rem;
+    }
+    .group-title {
+      font-size: 1.12rem; font-weight: 700; color: #f3cf73; letter-spacing: 0.05em;
+      text-transform: uppercase; margin-bottom: 1.15rem;
+    }
+    .members-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }
+    .member-item {
+      background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 14px; padding: 1rem 0.85rem;
+    }
+    .member-name { font-size: 0.98rem; font-weight: 700; color: #ffffff; margin-bottom: 0.35rem; }
+    .member-nim {
+      display: inline-block; font-size: 0.82rem; font-weight: 600; color: #9ad2ff;
+      background: rgba(56, 163, 248, 0.18); padding: 0.2rem 0.65rem; border-radius: 6px;
+    }
+    @media (max-width: 720px) { .members-grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <section class="hero-cover">
+    <div class="frame-border"></div>
+    <div class="bg-watermark">
+      <svg viewBox="0 0 500 500" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="dome2" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#bae0ff" /><stop offset="100%" stop-color="#38a3f8" />
+          </linearGradient>
+          <path id="top2" d="M 75,215 A 180,155 0 0,1 425,215" fill="none" />
+          <path id="bot2" d="M 65,235 A 190,165 0 0,0 435,235" fill="none" />
+        </defs>
+        <text fill="#ffffff" font-family="'Amiri', serif" font-size="29" font-weight="700"><textPath href="#top2" startOffset="50%" text-anchor="middle">كلية دار الحكمة لعلم أصول الدين</textPath></text>
+        <g stroke="#ffffff" stroke-width="4.5" fill="none">
+          <ellipse cx="250" cy="225" rx="165" ry="125" />
+          <path d="M 135,140 Q 250,175 365,140" /><path d="M 88,200 Q 250,210 412,200" /><path d="M 92,255 Q 250,245 408,255" /><path d="M 135,310 Q 250,275 365,310" />
+          <path d="M 185,107 Q 140,225 185,343" /><path d="M 315,107 Q 360,225 315,343" />
+        </g>
+        <path d="M 150,200 C 150,150 220,130 250,100 C 280,130 350,150 350,200 Z" fill="url(#dome2)" stroke="#ffffff" stroke-width="4.5" />
+        <g fill="#07223a" stroke="#ffffff" stroke-width="4.5">
+          <polygon points="250,102 238,295 262,295" />
+          <path d="M 238,295 L 233,315 L 250,350 L 267,315 L 262,295 Z" />
+          <line x1="250" y1="350" x2="250" y2="323" /><circle cx="250" cy="318" r="3.5" fill="#ffffff" />
+        </g>
+        <text fill="#ffffff" font-family="'Plus Jakarta Sans', sans-serif" font-size="18.5" font-weight="800"><textPath href="#bot2" startOffset="50%" text-anchor="middle">SEKOLAH TINGGI ILMU USHULUDDIN DARUL HIKMAH</textPath></text>
+        <g transform="translate(0, 12)">
+          <path d="M 140,395 Q 195,375 250,395 Q 305,375 360,395 L 350,418 Q 300,400 250,418 Q 200,400 150,418 Z" fill="#ffffff" />
+          <path d="M 152,365 Q 202,350 250,372 Q 298,350 348,365 L 355,402 Q 302,383 250,405 Q 198,383 145,402 Z" fill="#07223a" stroke="#ffffff" stroke-width="4" />
+          <line x1="250" y1="372" x2="250" y2="405" stroke="#ffffff" stroke-width="4" />
+        </g>
+        <text x="250" y="468" text-anchor="middle" fill="#ffffff" font-family="'Plus Jakarta Sans', sans-serif" font-size="30" font-weight="800">STIU DARUL HIKMAH</text>
+      </svg>
+    </div>
+    <div class="content-wrapper">
+      <div class="badge">STIU Darul Hikmah</div>
+      <h1 class="main-title">Review Materi <span>Ulumul Qur'an II</span></h1>
+      <div class="divider"></div>
+      <div class="group-card">
+        <div class="group-title">Kelompok 12</div>
+        <div class="members-grid">
+          <div class="member-item"><div class="member-name">Alifah Rahadatul Aisyi</div><span class="member-nim">25011030</span></div>
+          <div class="member-item"><div class="member-name">Nadia Haura Hakim</div><span class="member-nim">25011014</span></div>
+          <div class="member-item"><div class="member-name">Windika</div><span class="member-nim">25011099</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</body>
+</html>
