@@ -80,7 +80,7 @@ export const HomePage: React.FC = () => {
         {/* Kolom Kotak Mulai Pembelajaran */}
         <Link
           to="/quiz"
-          className="mt-2 min-h-[52px] min-w-[240px] px-8 py-3.5 rounded-[14px] font-bold text-[15.5px] tracking-wide text-[#041524] border border-[#f3cf73] inline-flex items-center justify-center shadow-[0_12px_30px_rgba(229,185,76,0.28)] hover:brightness-105 active:scale-[0.99] transition-all whitespace-nowrap shrink-0"
+          className="mt-3 min-h-[52px] min-w-[240px] px-8 py-3.5 rounded-[14px] font-bold text-[15.5px] tracking-wide text-[#041524] border border-[#f3cf73] inline-flex items-center justify-center shadow-[0_12px_30px_rgba(229,185,76,0.28)] hover:brightness-105 active:scale-[0.99] transition-all whitespace-nowrap shrink-0"
           style={{
             background: 'linear-gradient(135deg, #f3cf73 0%, #e5b94c 100%)',
           }}

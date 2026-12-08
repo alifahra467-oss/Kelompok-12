@@ -110,6 +110,32 @@ export function playTimeoutSound(): void {
   });
 }
 
+export function playCountdownTickSound(secondsRemaining: number): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+
+  // Nada peringatan 5 detik terakhir yang makin tegas mendekati detik ke-1
+  const idx = Math.max(0, Math.min(4, 5 - Math.round(secondsRemaining)));
+  const pitchByStep = [740, 783.99, 830.61, 880, 987.77];
+  const baseFreq = pitchByStep[idx];
+
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(baseFreq, now);
+  osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.12, now + 0.06);
+
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.exponentialRampToValueAtTime(0.18, now + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.16);
+}
+
 export function playFinishFanfare(): void {
   const ctx = getAudioContext();
   if (!ctx) return;

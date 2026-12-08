@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { MidnightWatermark } from '../components/MidnightWatermark';
 import {
+  DEFAULT_NADIA_QUESTIONS,
   EXPLANATION_MODE_LABELS,
   type ExplanationDisplayMode,
   type NadiaQuizDeck,
@@ -171,7 +172,7 @@ export const QuizEditorPage: React.FC = () => {
       setDeck(restored);
       setSelectedId(restored.questions[0]?.id ?? '');
       setDirty(false);
-      showFeedback('13 soal materi awal berhasil dikembalikan.');
+      showFeedback(`${restored.questions.length} soal materi awal berhasil dikembalikan.`);
     } finally {
       setSaving(false);
     }
@@ -289,7 +290,7 @@ export const QuizEditorPage: React.FC = () => {
                   className="min-h-[42px] px-3.5 py-2 rounded-xl border border-white/20 text-xs font-semibold text-white/80 hover:text-white hover:bg-white/[0.06] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset 13 Soal Awal</span>
+                  <span>Reset Soal Awal</span>
                 </button>
               </div>
             </section>
@@ -713,9 +714,9 @@ export const QuizEditorPage: React.FC = () => {
             className="max-w-md w-full rounded-[20px] border border-[#e5b94c]/40 p-6 space-y-4 text-left shadow-2xl"
             style={{ backgroundColor: '#07223a' }}
           >
-            <h3 className="text-lg font-bold text-white">Kembalikan 13 Soal Awal?</h3>
+            <h3 className="text-lg font-bold text-white">Kembalikan Soal Awal?</h3>
             <p className="text-sm text-[#9ad2ff] leading-relaxed">
-              Tindakan ini akan mengganti seluruh pertanyaan yang ada dengan 13 soal awal dari materi Nadia. Pertanyaan tambahan yang Anda buat akan terhapus.
+              Tindakan ini akan mengganti seluruh pertanyaan yang ada dengan {DEFAULT_NADIA_QUESTIONS.length} soal awal materi Ulumul Qur’an II. Pertanyaan tambahan yang Anda buat akan terhapus.
             </p>
             <div className="flex items-center justify-end gap-3 pt-2">
               <button

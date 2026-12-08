@@ -37,6 +37,7 @@ import {
 } from '../lib/nadiaQuizData';
 import {
   playCorrectSound,
+  playCountdownTickSound,
   playFinishFanfare,
   playTimeoutSound,
   playWrongSound,
@@ -105,6 +106,7 @@ function formatTimerClock(sec: number): string {
 
 export const QuizPlayPage: React.FC = () => {
   const stageRootRef = useRef<HTMLDivElement | null>(null);
+  const lastWarningKeyRef = useRef<string>('');
 
   const [deck, setDeck] = useState<NadiaQuizDeck | null>(null);
   const [loading, setLoading] = useState(true);
@@ -226,6 +228,30 @@ export const QuizPlayPage: React.FC = () => {
     }
   }, [phase, activeQuestion, activeLimitSec, isQuestionResolved, timeLeft, soundEnabled]);
 
+  // Putar bunyi peringatan pada 5 detik terakhir (detik 5, 4, 3, 2, 1)
+  useEffect(() => {
+    if (phase !== 'PLAYING' || !activeQuestion) return;
+    if (activeLimitSec <= 0 || isQuestionResolved || paused || showTimerModal || !soundEnabled) {
+      return;
+    }
+    if (timeLeft >= 1 && timeLeft <= 5) {
+      const key = `${activeQuestion.id}:${timeLeft}`;
+      if (lastWarningKeyRef.current !== key) {
+        lastWarningKeyRef.current = key;
+        playCountdownTickSound(timeLeft);
+      }
+    }
+  }, [
+    phase,
+    activeQuestion,
+    activeLimitSec,
+    isQuestionResolved,
+    paused,
+    showTimerModal,
+    soundEnabled,
+    timeLeft,
+  ]);
+
   const stats = useMemo(() => {
     let answered = 0;
     let correct = 0;
@@ -270,6 +296,7 @@ export const QuizPlayPage: React.FC = () => {
 
   const handleStartGame = () => {
     primeQuizAudio();
+    lastWarningKeyRef.current = '';
     setAnswers({});
     setOpenExplanationMap({});
     setOpenSettingId(null);
@@ -319,6 +346,7 @@ export const QuizPlayPage: React.FC = () => {
   };
 
   const handleResetSingleQuestion = (q: NadiaQuizQuestion) => {
+    lastWarningKeyRef.current = '';
     setAnswers((prev) => {
       const next = { ...prev };
       delete next[q.id];
