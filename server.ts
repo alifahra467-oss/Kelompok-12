@@ -948,6 +948,7 @@ async function startServer() {
     const rawPerStudent = Number(req.body?.questionsPerStudent);
     const timerRule = req.body?.timerRule === 'PER_QUESTION' ? 'PER_QUESTION' : 'GLOBAL';
 
+    const nextUpdatedAtMs = Math.max(Date.now(), (kelompok12QuizDeck.updatedAtMs || 0) + 1);
     const nextDeck = sanitizeNadiaQuizDeck({
       ...kelompok12QuizDeck,
       defaultTimeSec:
@@ -956,10 +957,10 @@ async function startServer() {
           : kelompok12QuizDeck.defaultTimeSec,
       timerRule,
       questionsPerStudent:
-        Number.isFinite(rawPerStudent) && rawPerStudent >= 1 && rawPerStudent <= 100
+        Number.isFinite(rawPerStudent) && rawPerStudent >= 1 && rawPerStudent <= 500
           ? Math.round(rawPerStudent)
           : kelompok12QuizDeck.questionsPerStudent,
-      updatedAtMs: Date.now(),
+      updatedAtMs: nextUpdatedAtMs,
     });
 
     persistKelompok12Quiz(nextDeck);
@@ -975,13 +976,14 @@ async function startServer() {
   app.put('/api/kelompok12/quiz', requireAdminAuth, (req, res) => {
     const incoming = req.body?.deck ?? req.body;
     const sanitized = sanitizeNadiaQuizDeck(incoming);
-    sanitized.updatedAtMs = Date.now();
+    sanitized.updatedAtMs = Math.max(Date.now(), (kelompok12QuizDeck.updatedAtMs || 0) + 1);
     persistKelompok12Quiz(sanitized);
     res.json({ ok: true, deck: sanitized });
   });
 
   app.post('/api/kelompok12/quiz/reset', requireAdminAuth, (_req, res) => {
     const resetDeck = createDefaultNadiaQuizDeck();
+    resetDeck.updatedAtMs = Math.max(Date.now(), (kelompok12QuizDeck.updatedAtMs || 0) + 1);
     persistKelompok12Quiz(resetDeck);
     res.json({ ok: true, deck: resetDeck });
   });

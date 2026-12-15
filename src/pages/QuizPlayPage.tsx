@@ -191,6 +191,11 @@ export const QuizPlayPage: React.FC = () => {
   const [remainingByQid, setRemainingByQid] = useState<Record<string, number>>({});
   const [openExplanationMap, setOpenExplanationMap] = useState<Record<string, boolean>>({});
 
+  const sessionRef = useRef<RegisteredParticipantSession | null>(null);
+  sessionRef.current = session;
+  const answersRef = useRef<Record<string, AnswerRecord>>({});
+  answersRef.current = answers;
+
   // Lindungi input nama / progres kuis aktif dari auto-reload versi web
   const shouldBlockAutoReload = phase !== 'ENTRY' || nameInput.trim().length > 0;
   useEffect(() => {
@@ -210,7 +215,7 @@ export const QuizPlayPage: React.FC = () => {
     };
   }, []);
 
-  // Sinkronisasi langsung ketika Admin merevisi soal atau pengaturan di /editor atau /admin
+  // Sinkronisasi langsung ketika Admin merevisi waktu, jumlah soal, atau bank soal (berlaku untuk semua peserta tanpa terkecuali)
   useEffect(() => {
     let active = true;
 
@@ -219,61 +224,78 @@ export const QuizPlayPage: React.FC = () => {
       if (!active) return;
       setConfig(fresh);
 
+      const currentSession = sessionRef.current;
       if (
         (phase === 'PLAYING' || phase === 'FINISHED') &&
-        session &&
+        currentSession &&
         typeof fresh.deckUpdatedAtMs === 'number' &&
         fresh.deckUpdatedAtMs > 0 &&
         fresh.deckUpdatedAtMs !== sessionDeckUpdatedAtRef.current
       ) {
-        const synced = await syncSessionDeck(session.participantId, session.studentToken);
+        const synced = await syncSessionDeck(
+          currentSession.participantId,
+          currentSession.studentToken
+        );
         if (!active || !synced) return;
 
+        const prevSession = sessionRef.current ?? currentSession;
+        const prevQuestionById = new Map(prevSession.questions.map((q) => [q.id, q]));
+
         sessionDeckUpdatedAtRef.current = synced.deckUpdatedAtMs;
-        setSession((prev) =>
-          prev
-            ? {
-                ...prev,
-                questions: synced.questions,
-                timerRule: synced.timerRule,
-                defaultTimeSec: synced.defaultTimeSec,
-                title: synced.title,
-                subtitle: synced.subtitle,
-                deckUpdatedAtMs: synced.deckUpdatedAtMs,
-              }
-            : prev
-        );
+        lastWarningKeyRef.current = '';
+
+        const nextSession: RegisteredParticipantSession = {
+          ...prevSession,
+          questions: synced.questions,
+          timerRule: synced.timerRule,
+          defaultTimeSec: synced.defaultTimeSec,
+          title: synced.title,
+          subtitle: synced.subtitle,
+          deckUpdatedAtMs: synced.deckUpdatedAtMs,
+        };
+        sessionRef.current = nextSession;
+        setSession(nextSession);
         setCurrentIdx((idx) => Math.max(0, Math.min(idx, synced.questions.length - 1)));
         setRemainingByQid((prev) => {
           const next = { ...prev };
           synced.questions.forEach((q) => {
-            const targetLimit =
+            // Soal yang sudah dijawab atau sudah terkunci sebelumnya tetap mempertahankan statusnya
+            if (answersRef.current[q.id]) return;
+
+            const prevQ = prevQuestionById.get(q.id);
+            const oldLimit = prevQ
+              ? prevSession.timerRule === 'PER_QUESTION'
+                ? prevQ.timeLimitSec
+                : prevSession.defaultTimeSec
+              : null;
+            const newLimit =
               synced.timerRule === 'PER_QUESTION' ? q.timeLimitSec : synced.defaultTimeSec;
-            if (next[q.id] === undefined) {
-              next[q.id] = targetLimit;
-            } else if (
-              synced.timerRule !== session.timerRule ||
-              synced.defaultTimeSec !== session.defaultTimeSec
-            ) {
-              // Sesuaikan batas waktu hanya untuk soal yang belum habis waktunya
-              if (next[q.id] > 0) {
-                next[q.id] = targetLimit === 0 ? 0 : Math.min(next[q.id], targetLimit);
+
+            if (prev[q.id] === undefined || oldLimit === null) {
+              next[q.id] = newLimit;
+            } else if (oldLimit !== newLimit) {
+              if (newLimit === 0) {
+                next[q.id] = 0;
+              } else if (oldLimit === 0) {
+                next[q.id] = newLimit;
+              } else {
+                const elapsedSec = Math.max(0, oldLimit - prev[q.id]);
+                next[q.id] = Math.max(0, newLimit - elapsedSec);
               }
             }
           });
           return next;
         });
-        setSyncNotice('Revisi soal/pengaturan terbaru dari Admin telah diterapkan.');
+        setSyncNotice('Pengaturan waktu, soal, atau penjelasan terbaru dari Admin telah diterapkan.');
         window.setTimeout(() => {
           if (active) setSyncNotice(null);
         }, 4000);
       }
     };
 
-    const intervalMs = phase === 'ENTRY' ? 4000 : 5000;
     const intervalId = window.setInterval(() => {
       void checkDeckUpdates();
-    }, intervalMs);
+    }, 2500);
 
     const handleWake = () => {
       if (document.visibilityState === 'visible') {
@@ -290,7 +312,7 @@ export const QuizPlayPage: React.FC = () => {
       window.removeEventListener('focus', handleWake);
       document.removeEventListener('visibilitychange', handleWake);
     };
-  }, [phase, session]);
+  }, [phase, session?.participantId]);
 
   useEffect(() => {
     const onFsChange = () => {
@@ -772,7 +794,7 @@ export const QuizPlayPage: React.FC = () => {
                     <Play className="w-4 h-4 fill-current" />
                     <span>
                       {startingQuiz
-                        ? 'Menyiapkan 15 Soal...'
+                        ? `Menyiapkan ${config?.questionsPerStudent ?? 15} Soal...`
                         : `Mulai Pembelajaran (${config?.questionsPerStudent ?? 15} Soal)`}
                     </span>
                   </button>
@@ -907,6 +929,12 @@ export const QuizPlayPage: React.FC = () => {
                   </span>
                   <span className="text-white/35">·</span>
                   <span className="font-semibold text-[#9ad2ff]">{activeQuestion.topic}</span>
+                </div>
+                <div className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold text-[#9ad2ff] tabular-nums">
+                  <Clock className="w-3.5 h-3.5 text-[#f3cf73]" />
+                  <span>
+                    {activeLimitSec <= 0 ? 'Tanpa Batas Waktu' : `Waktu: ${activeLimitSec} Detik`}
+                  </span>
                 </div>
               </div>
 

@@ -559,7 +559,7 @@ export function sanitizeNadiaQuizDeck(raw: unknown): NadiaQuizDeck {
     obj.timerRule === 'PER_QUESTION' ? 'PER_QUESTION' : 'GLOBAL';
   const rawPerStudent = Number(obj.questionsPerStudent);
   const questionsPerStudent =
-    Number.isFinite(rawPerStudent) && rawPerStudent >= 1 && rawPerStudent <= 100
+    Number.isFinite(rawPerStudent) && rawPerStudent >= 1 && rawPerStudent <= 500
       ? Math.round(rawPerStudent)
       : 15;
 

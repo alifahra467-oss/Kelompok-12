@@ -27,6 +27,7 @@ import {
 import { AdminAuthGate } from '../components/AdminAuthGate';
 import { MidnightWatermark } from '../components/MidnightWatermark';
 import { MuslimahAvatar } from '../components/MuslimahAvatar';
+import { QuizBankEditorPanel } from '../components/QuizBankEditorPanel';
 import { useAdminAuth } from '../context/AdminAuthContext';
 import { setAutoReloadBlocked } from '../lib/appVersion';
 import type { DeckTimerRule, NadiaQuizDeck } from '../lib/nadiaQuizData';
@@ -52,7 +53,7 @@ const ADMIN_TIME_PRESETS = [
   { label: '120 Detik', value: 120 },
 ];
 
-type AdminTab = 'SCOREBOARD' | 'PER_QUESTION' | 'PARTICIPANTS' | 'SETTINGS';
+type AdminTab = 'SCOREBOARD' | 'PER_QUESTION' | 'PARTICIPANTS' | 'SETTINGS' | 'EDITOR';
 type StatusFilter = 'ALL' | 'FINISHED' | 'PLAYING';
 
 function formatDateTimeId(ms: number): string {
@@ -166,8 +167,10 @@ const AdminDashboardContent: React.FC = () => {
   const [defaultTimeSec, setDefaultTimeSec] = useState<number>(30);
   const [customSecInput, setCustomSecInput] = useState<string>('30');
   const [questionsPerStudent, setQuestionsPerStudent] = useState<number>(15);
+  const [questionsCountInput, setQuestionsCountInput] = useState<string>('15');
   const [settingsDirty, setSettingsDirty] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [editorSyncTick, setEditorSyncTick] = useState(0);
 
   const deckUpdatedAtRef = useRef<number>(0);
 
@@ -208,6 +211,7 @@ const AdminDashboardContent: React.FC = () => {
           setDefaultTimeSec(loadedDeck.defaultTimeSec);
           setCustomSecInput(String(loadedDeck.defaultTimeSec));
           setQuestionsPerStudent(loadedDeck.questionsPerStudent);
+          setQuestionsCountInput(String(loadedDeck.questionsPerStudent));
           setSettingsDirty(false);
         }
       } catch (err) {
@@ -250,6 +254,7 @@ const AdminDashboardContent: React.FC = () => {
             setDefaultTimeSec(freshDeck.defaultTimeSec);
             setCustomSecInput(String(freshDeck.defaultTimeSec));
             setQuestionsPerStudent(freshDeck.questionsPerStudent);
+            setQuestionsCountInput(String(freshDeck.questionsPerStudent));
           }
         }
       } catch (err) {
@@ -469,10 +474,13 @@ const AdminDashboardContent: React.FC = () => {
       );
       setDeck(updated);
       deckUpdatedAtRef.current = updated.updatedAtMs;
+      setTimerRule(updated.timerRule);
       setDefaultTimeSec(updated.defaultTimeSec);
       setCustomSecInput(String(updated.defaultTimeSec));
       setQuestionsPerStudent(updated.questionsPerStudent);
+      setQuestionsCountInput(String(updated.questionsPerStudent));
       setSettingsDirty(false);
+      setEditorSyncTick((t) => t + 1);
       showNotice(
         updated.timerRule === 'PER_QUESTION'
           ? `Pengaturan tersimpan: menggunakan durasi tiap soal (${updated.questionsPerStudent} soal per mahasiswi).`
@@ -559,13 +567,14 @@ const AdminDashboardContent: React.FC = () => {
               <span>{adminEmail || 'alifahra467@gmail.com'}</span>
             </span>
 
-            <Link
-              to="/editor"
+            <button
+              type="button"
+              onClick={() => setActiveTab('EDITOR')}
               className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#7cc4ff]/35 bg-[#0b2d4a]/80 text-[#9ad2ff] hover:text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
             >
               <PenLine className="w-4 h-4" />
-              <span>Edit Bank Soal</span>
-            </Link>
+              <span>Tambah / Edit Soal</span>
+            </button>
 
             <button
               type="button"
@@ -645,6 +654,19 @@ const AdminDashboardContent: React.FC = () => {
             >
               <SlidersHorizontal className="w-4 h-4" />
               <span>Pengaturan Waktu &amp; Soal</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('EDITOR')}
+              className={`min-h-[40px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'EDITOR'
+                  ? 'bg-[#e5b94c] text-[#041524]'
+                  : 'text-[#9ad2ff] hover:text-white'
+              }`}
+            >
+              <PenLine className="w-4 h-4" />
+              <span>Bank Soal &amp; Penjelasan</span>
             </button>
           </div>
 
@@ -1440,9 +1462,9 @@ const AdminDashboardContent: React.FC = () => {
               )}
             </section>
           </div>
-        ) : (
+        ) : activeTab === 'SETTINGS' ? (
           /* ================================================================= */
-          /* TAB 3: PENGATURAN WAKTU & JUMLAH SOAL OLEH ADMIN                  */
+          /* TAB 4: PENGATURAN WAKTU & JUMLAH SOAL OLEH ADMIN                  */
           /* ================================================================= */
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <form
@@ -1453,10 +1475,10 @@ const AdminDashboardContent: React.FC = () => {
               <div className="border-b border-white/10 pb-4 space-y-1">
                 <h2 className="text-lg font-bold text-[#f3cf73] flex items-center gap-2">
                   <Clock className="w-5 h-5" />
-                  <span>Pengaturan Waktu Kuis (Khusus Admin)</span>
+                  <span>Pengaturan Waktu &amp; Jumlah Soal (Khusus Admin)</span>
                 </h2>
                 <p className="text-xs sm:text-sm text-[#9ad2ff]">
-                  Mahasiswi tidak dapat mengubah durasi detik. Semua peserta yang baru masuk akan mengikuti aturan waktu yang Anda tetapkan di sini.
+                  Mahasiswi tidak dapat mengubah durasi detik atau jumlah soal. Semua peserta—baik yang sedang bermain maupun yang baru masuk—akan langsung mengikuti pengaturan yang Anda simpan di sini.
                 </p>
               </div>
 
@@ -1497,7 +1519,7 @@ const AdminDashboardContent: React.FC = () => {
                   >
                     <div className="text-sm font-bold">Sesuai Waktu Masing-masing Soal</div>
                     <div className="text-xs text-white/65 mt-1">
-                      Mengikuti durasi detik yang diatur per pertanyaan di halaman Edit Bank Soal.
+                      Mengikuti durasi detik yang diatur per pertanyaan di tab Bank Soal &amp; Penjelasan.
                     </div>
                   </button>
                 </div>
@@ -1543,12 +1565,22 @@ const AdminDashboardContent: React.FC = () => {
                         max={600}
                         value={customSecInput}
                         onChange={(e) => {
-                          setCustomSecInput(e.target.value);
+                          const raw = e.target.value;
+                          setCustomSecInput(raw);
                           setSettingsDirty(true);
-                          const parsed = Number(e.target.value);
-                          if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 600) {
+                          const parsed = Number(raw);
+                          if (raw !== '' && Number.isFinite(parsed) && parsed >= 0 && parsed <= 600) {
                             setDefaultTimeSec(Math.round(parsed));
                           }
+                        }}
+                        onBlur={() => {
+                          const parsed = Number(customSecInput);
+                          const clamped =
+                            customSecInput !== '' && Number.isFinite(parsed) && parsed >= 0 && parsed <= 600
+                              ? Math.round(parsed)
+                              : defaultTimeSec;
+                          setDefaultTimeSec(clamped);
+                          setCustomSecInput(String(clamped));
                         }}
                         className="w-full bg-transparent text-sm font-bold text-[#f3cf73] tabular-nums focus:outline-none"
                       />
@@ -1558,21 +1590,63 @@ const AdminDashboardContent: React.FC = () => {
                 </div>
               )}
 
-              <div className="space-y-2 border-t border-white/10 pt-5">
+              <div className="space-y-3 border-t border-white/10 pt-5">
                 <label className="block text-xs font-bold uppercase tracking-wider text-[#9ad2ff]">
                   Jumlah Pertanyaan Per Peserta
                 </label>
+
+                <div className="flex flex-wrap gap-2">
+                  {[5, 10, 15, 20, deck?.questions.length ?? 27]
+                    .filter((v, i, arr) => v >= 1 && v <= (deck?.questions.length ?? 27) && arr.indexOf(v) === i)
+                    .map((presetCount) => {
+                      const isAll = presetCount === (deck?.questions.length ?? 27);
+                      const active = questionsPerStudent === presetCount;
+                      return (
+                        <button
+                          key={presetCount}
+                          type="button"
+                          onClick={() => {
+                            setQuestionsPerStudent(presetCount);
+                            setQuestionsCountInput(String(presetCount));
+                            setSettingsDirty(true);
+                          }}
+                          className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors ${
+                            active
+                              ? 'bg-[#38a3f8] border-[#7cc4ff] text-white'
+                              : 'bg-white/[0.05] border-white/15 text-white/80 hover:bg-white/[0.1]'
+                          }`}
+                        >
+                          {isAll ? `Semua (${presetCount} Soal)` : `${presetCount} Soal`}
+                        </button>
+                      );
+                    })}
+                </div>
+
                 <div className="flex flex-wrap items-center gap-3">
                   <input
                     type="number"
                     min={1}
                     max={deck?.questions.length ?? 27}
-                    value={questionsPerStudent}
+                    value={questionsCountInput}
                     onChange={(e) => {
-                      const maxQ = deck?.questions.length ?? 27;
-                      const val = Math.max(1, Math.min(maxQ, Math.round(Number(e.target.value) || 1)));
-                      setQuestionsPerStudent(val);
+                      const raw = e.target.value;
+                      setQuestionsCountInput(raw);
                       setSettingsDirty(true);
+                      const maxQ = deck?.questions.length ?? 27;
+                      const parsed = Number(raw);
+                      if (raw !== '' && Number.isFinite(parsed) && parsed >= 1) {
+                        setQuestionsPerStudent(Math.min(maxQ, Math.round(parsed)));
+                      }
+                    }}
+                    onBlur={() => {
+                      const maxQ = deck?.questions.length ?? 27;
+                      const parsed = Number(questionsCountInput);
+                      const clamped =
+                        questionsCountInput !== '' && Number.isFinite(parsed) && parsed >= 1
+                          ? Math.min(maxQ, Math.round(parsed))
+                          : questionsPerStudent;
+                      setQuestionsPerStudent(clamped);
+                      setQuestionsCountInput(String(clamped));
                     }}
                     className="w-28 min-h-[44px] rounded-xl border border-[#7cc4ff]/30 bg-[#041524]/70 px-3.5 py-2 text-sm font-bold text-[#f3cf73] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#38a3f8]"
                   />
@@ -1582,7 +1656,22 @@ const AdminDashboardContent: React.FC = () => {
                 </div>
               </div>
 
-              <div className="pt-2">
+              <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-100">
+                Pratinjau tampilan mahasiswi saat disimpan:{' '}
+                <strong className="text-white">
+                  {questionsPerStudent} soal
+                </strong>{' '}
+                ·{' '}
+                <strong className="text-[#f3cf73]">
+                  {timerRule === 'PER_QUESTION'
+                    ? 'Durasi per nomor soal'
+                    : defaultTimeSec === 0
+                    ? 'Tanpa batas waktu'
+                    : `${defaultTimeSec} detik per soal`}
+                </strong>
+              </div>
+
+              <div className="pt-1">
                 <button
                   type="submit"
                   disabled={savingSettings}
@@ -1593,13 +1682,15 @@ const AdminDashboardContent: React.FC = () => {
                 >
                   <Save className="w-4 h-4" />
                   <span>
-                    {savingSettings ? 'Menyimpan...' : 'Simpan Pengaturan Admin'}
+                    {savingSettings
+                      ? 'Menyimpan...'
+                      : 'Simpan & Terapkan ke Mahasiswi'}
                   </span>
                 </button>
               </div>
             </form>
 
-            {/* Kolom Kanan: Editor Bank Soal & Keamanan Sandi Admin */}
+            {/* Kolom Kanan: Editor Bank Soal & Keamanan Akun Admin */}
             <div className="lg:col-span-4 space-y-6">
               <aside
                 className="rounded-[22px] border border-[#e5b94c]/35 p-6 space-y-4 backdrop-blur-[12px] text-left"
@@ -1612,18 +1703,19 @@ const AdminDashboardContent: React.FC = () => {
                   {deck?.questions.length ?? 27} Pertanyaan Tersedia
                 </h3>
                 <p className="text-xs sm:text-sm text-[#9ad2ff] leading-relaxed">
-                  Anda dapat mengedit soal, menambah pertanyaan baru, menentukan kunci jawaban, atau mengisi penjelasan per pertanyaan di Editor Bank Soal.
+                  Anda dapat menambah soal baru, mengubah teks soal, menentukan kunci jawaban, atau menulis penjelasan per pertanyaan langsung di panel Admin.
                 </p>
-                <Link
-                  to="/editor"
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('EDITOR')}
                   className="w-full min-h-[46px] px-5 py-3 rounded-xl font-bold text-sm text-[#041524] flex items-center justify-center gap-2 hover:brightness-105 transition-all"
                   style={{
                     background: 'linear-gradient(135deg, #f3cf73 0%, #e5b94c 100%)',
                   }}
                 >
                   <PenLine className="w-4 h-4" />
-                  <span>Buka Editor Bank Soal</span>
-                </Link>
+                  <span>Buka Kelola Soal &amp; Penjelasan</span>
+                </button>
               </aside>
 
               <aside
@@ -1643,6 +1735,23 @@ const AdminDashboardContent: React.FC = () => {
               </aside>
             </div>
           </div>
+        ) : (
+          /* ================================================================= */
+          /* TAB 5: KELOLA BANK SOAL, TAMBAH SOAL & PENJELASAN (KHUSUS ADMIN)  */
+          /* ================================================================= */
+          <QuizBankEditorPanel
+            externalDeckSyncTick={editorSyncTick}
+            onDeckSaved={(updatedDeck) => {
+              setDeck(updatedDeck);
+              deckUpdatedAtRef.current = updatedDeck.updatedAtMs;
+              setTimerRule(updatedDeck.timerRule);
+              setDefaultTimeSec(updatedDeck.defaultTimeSec);
+              setCustomSecInput(String(updatedDeck.defaultTimeSec));
+              setQuestionsPerStudent(updatedDeck.questionsPerStudent);
+              setQuestionsCountInput(String(updatedDeck.questionsPerStudent));
+              setSettingsDirty(false);
+            }}
+          />
         )}
       </main>
 
