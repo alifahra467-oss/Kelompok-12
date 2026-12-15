@@ -233,10 +233,20 @@ function initAppData(): AppDataState {
   const storedV1 = safeLoad<unknown>(APP_DATA_STORAGE_KEY);
 
   if (storedV1 && typeof storedV1 === 'object') {
-    const parsed = applyPermanentSettingsToAppData(
-      sanitizeAppData(storedV1),
-      permanentSettings
-    );
+    const sanitizedStored = sanitizeAppData(storedV1);
+    if (
+      !permanentSettings &&
+      !sanitizedStored.locallyModified &&
+      sanitizedStored.updatedAtMs === 0 &&
+      sanitizedStored.timePerQuestion === 30
+    ) {
+      sanitizedStored.timePerQuestion = defaults.timePerQuestion;
+      sanitizedStored.questions = sanitizedStored.questions.map((q) => ({
+        ...q,
+        timeLimitSec: q.timeLimitSec === 30 ? defaults.timePerQuestion : q.timeLimitSec,
+      }));
+    }
+    const parsed = applyPermanentSettingsToAppData(sanitizedStored, permanentSettings);
     window.APP_DATA = parsed;
     return parsed;
   }

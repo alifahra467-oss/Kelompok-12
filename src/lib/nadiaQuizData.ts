@@ -63,7 +63,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
   {
     id: 'nadia_q_02',
@@ -80,7 +80,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
   {
     id: 'nadia_q_03',
@@ -97,7 +97,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
   {
     id: 'nadia_q_04',
@@ -114,7 +114,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
   {
     id: 'nadia_q_05',
@@ -131,7 +131,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
 
   // =========================================================================
@@ -151,7 +151,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
   {
     id: 'nadia_q_07',
@@ -168,7 +168,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
   {
     id: 'nadia_q_08',
@@ -185,7 +185,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
   {
     id: 'nadia_q_09',
@@ -202,7 +202,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
   {
     id: 'nadia_q_10',
@@ -219,7 +219,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
 
   // =========================================================================
@@ -240,7 +240,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
   {
     id: 'nadia_q_12',
@@ -257,7 +257,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
   {
     id: 'nadia_q_13',
@@ -274,7 +274,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
   {
     id: 'nadia_q_14',
@@ -291,7 +291,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
   {
     id: 'nadia_q_15',
@@ -308,7 +308,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
 
   // =========================================================================
@@ -329,7 +329,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
   {
     id: 'nadia_q_17',
@@ -345,7 +345,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
   {
     id: 'nadia_q_18',
@@ -362,7 +362,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
   {
     id: 'nadia_q_19',
@@ -374,7 +374,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
   {
     id: 'nadia_q_20',
@@ -391,7 +391,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
 
   // =========================================================================
@@ -412,7 +412,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
   {
     id: 'nadia_q_22',
@@ -429,7 +429,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
   {
     id: 'nadia_q_23',
@@ -446,7 +446,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
   {
     id: 'nadia_q_24',
@@ -463,7 +463,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
   {
     id: 'nadia_q_25',
@@ -480,7 +480,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
 
   // =========================================================================
@@ -501,7 +501,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
   {
     id: 'nadia_q_27',
@@ -518,7 +518,7 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
-    timeLimitSec: 30,
+    timeLimitSec: 45,
   },
 ];
 
@@ -526,7 +526,7 @@ export function createDefaultNadiaQuizDeck(): NadiaQuizDeck {
   return {
     title: 'Quizizz Review Materi Ulumul Qur’an II',
     subtitle: 'Kelompok 12 · STIU Darul Hikmah',
-    defaultTimeSec: 30,
+    defaultTimeSec: 45,
     timerRule: 'GLOBAL',
     questionsPerStudent: 15,
     questions: DEFAULT_NADIA_QUESTIONS.map((q) => ({
@@ -554,7 +554,7 @@ export function sanitizeNadiaQuizDeck(raw: unknown): NadiaQuizDeck {
   const defaultTimeSec =
     Number.isFinite(rawDefaultTime) && rawDefaultTime >= 0 && rawDefaultTime <= 600
       ? Math.round(rawDefaultTime)
-      : 30;
+      : 45;
   const timerRule: DeckTimerRule =
     obj.timerRule === 'PER_QUESTION' ? 'PER_QUESTION' : 'GLOBAL';
   const rawPerStudent = Number(obj.questionsPerStudent);

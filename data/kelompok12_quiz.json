@@ -1,7 +1,7 @@
 {
   "title": "Quizizz Review Materi Ulumul Qur’an II",
   "subtitle": "Kelompok 12 · STIU Darul Hikmah",
-  "defaultTimeSec": 30,
+  "defaultTimeSec": 45,
   "timerRule": "GLOBAL",
   "questionsPerStudent": 15,
   "questions": [
@@ -19,7 +19,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_02",
@@ -35,7 +35,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_03",
@@ -51,7 +51,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_04",
@@ -67,7 +67,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_05",
@@ -83,7 +83,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_06",
@@ -99,7 +99,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_07",
@@ -115,7 +115,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_08",
@@ -131,7 +131,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_09",
@@ -147,7 +147,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_10",
@@ -163,7 +163,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_11",
@@ -179,7 +179,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_12",
@@ -195,7 +195,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_13",
@@ -211,7 +211,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_14",
@@ -227,7 +227,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_15",
@@ -243,7 +243,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_16",
@@ -259,7 +259,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_17",
@@ -275,7 +275,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_18",
@@ -291,7 +291,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_19",
@@ -307,7 +307,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_20",
@@ -323,7 +323,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_21",
@@ -339,7 +339,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_22",
@@ -355,7 +355,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_23",
@@ -371,7 +371,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_24",
@@ -387,7 +387,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_25",
@@ -403,7 +403,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_26",
@@ -419,7 +419,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     },
     {
       "id": "nadia_q_27",
@@ -435,7 +435,7 @@
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
-      "timeLimitSec": 30
+      "timeLimitSec": 45
     }
   ],
   "updatedAtMs": 0
