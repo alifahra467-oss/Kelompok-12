@@ -31,9 +31,11 @@ import {
   type QuizReactionState,
 } from '../components/QuizFeedbackEffects';
 import {
+  ADMIN_PERMANENT_SETTINGS_KEY,
   APP_DATA_CHANGED_EVENT,
   APP_DATA_STORAGE_KEY,
   getAppData,
+  getCurrentSettings,
 } from '../lib/appDataStore';
 import { setAutoReloadBlocked } from '../lib/appVersion';
 import type { DeckTimerRule, NadiaQuizQuestion } from '../lib/nadiaQuizData';
@@ -47,6 +49,7 @@ import {
 } from '../lib/quizSounds';
 import {
   fetchPublicQuizConfig,
+  getInitialPublicQuizConfig,
   registerStudentParticipant,
   syncSessionDeck,
   syncStudentProgress,
@@ -175,9 +178,9 @@ export const QuizPlayPage: React.FC = () => {
   const activeVisitRef = useRef<{ qid: string; enteredAtMs: number } | null>(null);
   const sessionDeckUpdatedAtRef = useRef<number>(0);
 
-  // Konfigurasi kuis publik (durasi waktu diatur oleh Admin)
-  const [config, setConfig] = useState<PublicQuizConfig | null>(null);
-  const [loadingConfig, setLoadingConfig] = useState(true);
+  // Konfigurasi kuis publik (muat langsung dari localStorage SEBELUM menampilkan halaman awal)
+  const [config, setConfig] = useState<PublicQuizConfig>(() => getInitialPublicQuizConfig());
+  const [loadingConfig, setLoadingConfig] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
   // Fase: ENTRY (Isi Nama Mahasiswi + Avatar Muslimah) -> PLAYING (Soal Berurutan Sama) -> FINISHED
@@ -429,7 +432,14 @@ export const QuizPlayPage: React.FC = () => {
     };
 
     const handleStorageOrAppDataChange = (event?: StorageEvent) => {
-      if (event && event.key && event.key !== APP_DATA_STORAGE_KEY) return;
+      if (
+        event &&
+        event.key &&
+        event.key !== APP_DATA_STORAGE_KEY &&
+        event.key !== ADMIN_PERMANENT_SETTINGS_KEY
+      ) {
+        return;
+      }
       void checkDeckUpdates();
     };
 
@@ -462,12 +472,16 @@ export const QuizPlayPage: React.FC = () => {
   const questions = session?.questions ?? [];
   const activeQuestion: NadiaQuizQuestion | null = questions[currentIdx] ?? null;
 
-  const activeTimerRule: DeckTimerRule = session?.timerRule ?? config?.timerRule ?? 'GLOBAL';
-  const activeDefaultSec: number = session?.defaultTimeSec ?? config?.defaultTimeSec ?? 30;
+  const currentSettings = getCurrentSettings();
+  const activeTimerRule: DeckTimerRule =
+    session?.timerRule ?? config.timerRule ?? currentSettings.timerRule;
+  const activeDefaultSec: number = Number(
+    session?.defaultTimeSec ?? config.defaultTimeSec ?? currentSettings.timePerQuestion
+  );
 
   const getQuestionLimitSec = (q: NadiaQuizQuestion | null): number => {
     if (!q) return 0;
-    return activeTimerRule === 'PER_QUESTION' ? q.timeLimitSec : activeDefaultSec;
+    return activeTimerRule === 'PER_QUESTION' ? Number(q.timeLimitSec) : Number(activeDefaultSec);
   };
 
   const activeLimitSec = getQuestionLimitSec(activeQuestion);
@@ -641,16 +655,27 @@ export const QuizPlayPage: React.FC = () => {
         };
       }
 
+      const latestSettings = getCurrentSettings();
+      const resolvedDefaultTime = Number(
+        Number.isFinite(newSession.defaultTimeSec)
+          ? newSession.defaultTimeSec
+          : latestSettings.timePerQuestion
+      );
+      newSession = {
+        ...newSession,
+        defaultTimeSec: resolvedDefaultTime,
+      };
+
       lastWarningKeyRef.current = '';
       elapsedMsByQidRef.current = {};
       activeVisitRef.current = null;
-      sessionDeckUpdatedAtRef.current = newSession.deckUpdatedAtMs ?? config?.deckUpdatedAtMs ?? 0;
+      sessionDeckUpdatedAtRef.current = newSession.deckUpdatedAtMs ?? config.deckUpdatedAtMs ?? 0;
       const initialRemaining: Record<string, number> = {};
       newSession.questions.forEach((q) => {
         initialRemaining[q.id] =
           newSession.timerRule === 'PER_QUESTION'
             ? Number(q.timeLimitSec)
-            : Number(newSession.defaultTimeSec);
+            : Number(resolvedDefaultTime);
       });
       setSession(newSession);
       setAnswers({});
@@ -774,12 +799,22 @@ export const QuizPlayPage: React.FC = () => {
     setNameInput('');
     setEntryError(null);
     setSyncNotice(null);
+    setConfig(getInitialPublicQuizConfig());
     setPhase('ENTRY');
     void fetchPublicQuizConfig().then((fresh) => setConfig(fresh));
   };
 
   const handleNavigateQuestion = (nextIdx: number) => {
     clearFeedbackVisuals();
+    const targetQuestion = questions[nextIdx];
+    if (targetQuestion && !answers[targetQuestion.id]) {
+      const targetLimitSec = getQuestionLimitSec(targetQuestion);
+      setRemainingByQid((prev) =>
+        prev[targetQuestion.id] === undefined
+          ? { ...prev, [targetQuestion.id]: Number(targetLimitSec) }
+          : prev
+      );
+    }
     setCurrentIdx(nextIdx);
   };
 
@@ -914,7 +949,7 @@ export const QuizPlayPage: React.FC = () => {
                       <div>
                         <div className="text-[11px] text-white/60">Paket Soal Kelas</div>
                         <div className="text-xs font-bold text-white">
-                          {config?.questionsPerStudent ?? 15} Pertanyaan Berurutan
+                          {Number(config.questionsPerStudent)} Pertanyaan Berurutan
                         </div>
                       </div>
                     </div>
@@ -924,11 +959,11 @@ export const QuizPlayPage: React.FC = () => {
                       <div>
                         <div className="text-[11px] text-white/60">Waktu (Diatur Admin)</div>
                         <div className="text-xs font-bold text-white">
-                          {config?.timerRule === 'PER_QUESTION'
+                          {config.timerRule === 'PER_QUESTION'
                             ? 'Sesuai Durasi Tiap Soal'
-                            : (config?.defaultTimeSec ?? 30) === 0
+                            : Number(config.defaultTimeSec) === 0
                             ? 'Tanpa Batas Waktu'
-                            : `${config?.defaultTimeSec ?? 30} Detik / Soal`}
+                            : `${Number(config.defaultTimeSec)} Detik / Soal`}
                         </div>
                       </div>
                     </div>

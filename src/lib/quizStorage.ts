@@ -1,11 +1,15 @@
 import {
   appDataToDeck,
+  clearPermanentAdminSettings,
   deckToAppData,
   getAppData,
+  getCurrentSettings,
   LEGACY_QUESTIONS_STORAGE_KEY,
+  loadPermanentAdminSettings,
   resetAppDataToDefault,
   safeLoad,
   safeSave,
+  savePermanentAdminSettings,
   setAppData,
 } from './appDataStore';
 import {
@@ -116,8 +120,29 @@ export interface AdminParticipantRecord {
   finishedAtMs: number | null;
 }
 
+export function getInitialPublicQuizConfig(): PublicQuizConfig {
+  const localAppData = getAppData();
+  const currentSettings = getCurrentSettings();
+  const totalQuestions = Math.max(
+    1,
+    Math.min(localAppData.questions.length, Number(currentSettings.totalQuestions) || 1)
+  );
+
+  return {
+    title: localAppData.title,
+    subtitle: localAppData.subtitle,
+    defaultTimeSec: Number(currentSettings.timePerQuestion),
+    timerRule: currentSettings.timerRule,
+    questionsPerStudent: totalQuestions,
+    totalBankQuestions: localAppData.questions.length,
+    deckUpdatedAtMs: Math.max(localAppData.updatedAtMs || 0, currentSettings.savedAtMs || 0) || undefined,
+  };
+}
+
 export async function fetchPublicQuizConfig(): Promise<PublicQuizConfig> {
   const localAppData = getAppData();
+  const perm = loadPermanentAdminSettings();
+  const currentSettings = getCurrentSettings();
   const fallback = appDataToDeck(localAppData);
 
   try {
@@ -129,63 +154,93 @@ export async function fetchPublicQuizConfig(): Promise<PublicQuizConfig> {
           ? data.deckUpdatedAtMs
           : 0;
 
-      // Jika di perangkat yang sama Admin menyimpan perubahan yang belum sempat tersinkron ke server
-      if (localAppData.locallyModified && localAppData.updatedAtMs > serverUpdatedAtMs) {
+      const localSavedAtMs = Math.max(
+        perm?.savedAtMs ?? 0,
+        localAppData.locallyModified ? localAppData.updatedAtMs || 0 : 0
+      );
+
+      // Jangan pernah timpa nilai localStorage yang sudah disimpan Admin dengan default server (updatedAtMs = 0) atau data lebih lama
+      if (localSavedAtMs > 0 && localSavedAtMs > serverUpdatedAtMs) {
+        const total = Math.max(
+          1,
+          Math.min(
+            localAppData.questions.length,
+            Number(perm?.totalQuestions ?? localAppData.totalQuestions) || 1
+          )
+        );
         return {
           title: localAppData.title,
           subtitle: localAppData.subtitle,
-          defaultTimeSec: Number(localAppData.timePerQuestion),
-          timerRule: localAppData.timerRule,
-          questionsPerStudent: Math.max(
-            1,
-            Math.min(localAppData.questions.length, Number(localAppData.totalQuestions))
-          ),
+          defaultTimeSec: Number(perm?.timePerQuestion ?? currentSettings.timePerQuestion),
+          timerRule: perm?.timerRule ?? localAppData.timerRule,
+          questionsPerStudent: total,
           totalBankQuestions: localAppData.questions.length,
-          deckUpdatedAtMs: localAppData.updatedAtMs,
+          deckUpdatedAtMs: localSavedAtMs,
           appVersion: typeof data.appVersion === 'string' ? data.appVersion : undefined,
         };
+      }
+
+      const resolvedTimeSec =
+        typeof data.defaultTimeSec === 'number' && Number.isFinite(data.defaultTimeSec)
+          ? data.defaultTimeSec
+          : Number(currentSettings.timePerQuestion);
+      const resolvedTimerRule: DeckTimerRule =
+        data.timerRule === 'PER_QUESTION' ? 'PER_QUESTION' : 'GLOBAL';
+      const resolvedQuestionsCount =
+        typeof data.questionsPerStudent === 'number' && data.questionsPerStudent > 0
+          ? data.questionsPerStudent
+          : Number(currentSettings.totalQuestions);
+
+      // Jika server punya pembaruan eksplisit dari Admin (serverUpdatedAtMs > 0), selaraskan ke localStorage permanen
+      if (serverUpdatedAtMs > 0 && serverUpdatedAtMs >= localSavedAtMs) {
+        savePermanentAdminSettings({
+          timePerQuestion: resolvedTimeSec,
+          totalQuestions: resolvedQuestionsCount,
+          timerRule: resolvedTimerRule,
+          savedAtMs: serverUpdatedAtMs,
+        });
+        setAppData(
+          {
+            timePerQuestion: resolvedTimeSec,
+            totalQuestions: resolvedQuestionsCount,
+            timerRule: resolvedTimerRule,
+            title: typeof data.title === 'string' && data.title ? data.title : fallback.title,
+            subtitle:
+              typeof data.subtitle === 'string' && data.subtitle ? data.subtitle : fallback.subtitle,
+            updatedAtMs: serverUpdatedAtMs,
+          },
+          { locallyModified: false }
+        );
       }
 
       return {
         title: typeof data.title === 'string' && data.title ? data.title : fallback.title,
         subtitle:
           typeof data.subtitle === 'string' && data.subtitle ? data.subtitle : fallback.subtitle,
-        defaultTimeSec:
-          typeof data.defaultTimeSec === 'number' && Number.isFinite(data.defaultTimeSec)
-            ? data.defaultTimeSec
-            : fallback.defaultTimeSec,
-        timerRule: data.timerRule === 'PER_QUESTION' ? 'PER_QUESTION' : 'GLOBAL',
-        questionsPerStudent:
-          typeof data.questionsPerStudent === 'number' && data.questionsPerStudent > 0
-            ? data.questionsPerStudent
-            : fallback.questionsPerStudent,
+        defaultTimeSec: resolvedTimeSec,
+        timerRule: resolvedTimerRule,
+        questionsPerStudent: resolvedQuestionsCount,
         totalBankQuestions:
           typeof data.totalBankQuestions === 'number' && data.totalBankQuestions > 0
             ? data.totalBankQuestions
             : fallback.questions.length,
-        deckUpdatedAtMs: serverUpdatedAtMs || undefined,
+        deckUpdatedAtMs: serverUpdatedAtMs || localSavedAtMs || undefined,
         appVersion: typeof data.appVersion === 'string' ? data.appVersion : undefined,
       };
     }
   } catch {
-    // Fallback ke APP_DATA lokal
+    // Fallback ke APP_DATA & quiz_admin_settings_permanent lokal
   }
 
-  return {
-    title: fallback.title,
-    subtitle: fallback.subtitle,
-    defaultTimeSec: fallback.defaultTimeSec,
-    timerRule: fallback.timerRule,
-    questionsPerStudent: fallback.questionsPerStudent,
-    totalBankQuestions: fallback.questions.length,
-    deckUpdatedAtMs: localAppData.updatedAtMs || undefined,
-  };
+  return getInitialPublicQuizConfig();
 }
 
 export async function registerStudentParticipant(
   name: string
 ): Promise<RegisteredParticipantSession> {
   const localAppData = getAppData();
+  const perm = loadPermanentAdminSettings();
+  const currentSettings = getCurrentSettings();
 
   const res = await fetch('/api/kelompok12/participants', {
     method: 'POST',
@@ -201,23 +256,35 @@ export async function registerStudentParticipant(
   const serverDeckUpdatedAtMs =
     typeof data.deckUpdatedAtMs === 'number' ? data.deckUpdatedAtMs : 0;
 
-  // Pastikan perubahan lokal Admin pada browser yang sama tetap terbaca jika lebih baru dari server
-  if (localAppData.locallyModified && localAppData.updatedAtMs > serverDeckUpdatedAtMs) {
+  const localSavedAtMs = Math.max(
+    perm?.savedAtMs ?? 0,
+    localAppData.locallyModified ? localAppData.updatedAtMs || 0 : 0
+  );
+
+  // Pastikan perubahan lokal Admin pada browser ini tidak tertimpa default server 30 detik
+  if (localSavedAtMs > 0 && localSavedAtMs > serverDeckUpdatedAtMs) {
+    const sourceQuestions =
+      localAppData.locallyModified && localAppData.questions.length > 0
+        ? localAppData.questions
+        : data.questions;
     const targetTotal = Math.max(
       1,
-      Math.min(localAppData.questions.length, Number(localAppData.totalQuestions) || 1)
+      Math.min(
+        sourceQuestions.length,
+        Number(perm?.totalQuestions ?? localAppData.totalQuestions) || 1
+      )
     );
     return {
       participantId: data.participantId,
       studentToken: data.studentToken,
       name: data.name || name.trim(),
       avatarId: typeof data.avatarId === 'number' ? data.avatarId : 0,
-      questions: localAppData.questions.slice(0, targetTotal),
-      timerRule: localAppData.timerRule,
-      defaultTimeSec: Number(localAppData.timePerQuestion),
+      questions: sourceQuestions.slice(0, targetTotal),
+      timerRule: perm?.timerRule ?? localAppData.timerRule,
+      defaultTimeSec: Number(perm?.timePerQuestion ?? currentSettings.timePerQuestion),
       title: localAppData.title,
       subtitle: localAppData.subtitle,
-      deckUpdatedAtMs: localAppData.updatedAtMs,
+      deckUpdatedAtMs: localSavedAtMs,
     };
   }
 
@@ -228,7 +295,10 @@ export async function registerStudentParticipant(
     avatarId: typeof data.avatarId === 'number' ? data.avatarId : 0,
     questions: data.questions,
     timerRule: data.timerRule === 'PER_QUESTION' ? 'PER_QUESTION' : 'GLOBAL',
-    defaultTimeSec: typeof data.defaultTimeSec === 'number' ? data.defaultTimeSec : 30,
+    defaultTimeSec:
+      typeof data.defaultTimeSec === 'number' && Number.isFinite(data.defaultTimeSec)
+        ? Number(data.defaultTimeSec)
+        : Number(currentSettings.timePerQuestion),
     title: data.title || 'Quizizz Review Materi Ulumul Qur’an II',
     subtitle: data.subtitle || 'Kelompok 12 · STIU Darul Hikmah',
     deckUpdatedAtMs: serverDeckUpdatedAtMs,
@@ -239,6 +309,9 @@ export async function syncSessionDeck(
   participantId: string,
   studentToken: string
 ): Promise<SyncedSessionDeck | null> {
+  const perm = loadPermanentAdminSettings();
+  const currentSettings = getCurrentSettings();
+
   try {
     const res = await fetch(
       `/api/kelompok12/participants/${encodeURIComponent(participantId)}/sync`,
@@ -252,13 +325,39 @@ export async function syncSessionDeck(
     if (!res.ok) return null;
     const data = (await res.json()) as Partial<SyncedSessionDeck>;
     if (!Array.isArray(data.questions)) return null;
+
+    const serverUpdatedAtMs =
+      typeof data.deckUpdatedAtMs === 'number' ? data.deckUpdatedAtMs : 0;
+
+    if (perm && perm.savedAtMs > serverUpdatedAtMs) {
+      const localData = getAppData();
+      const targetTotal = Math.max(
+        1,
+        Math.min(data.questions.length, Number(perm.totalQuestions) || 1)
+      );
+      return {
+        questions: (localData.locallyModified ? localData.questions : data.questions).slice(
+          0,
+          targetTotal
+        ),
+        timerRule: perm.timerRule,
+        defaultTimeSec: Number(perm.timePerQuestion),
+        title: data.title || localData.title,
+        subtitle: data.subtitle || localData.subtitle,
+        deckUpdatedAtMs: perm.savedAtMs,
+      };
+    }
+
     return {
       questions: data.questions,
       timerRule: data.timerRule === 'PER_QUESTION' ? 'PER_QUESTION' : 'GLOBAL',
-      defaultTimeSec: typeof data.defaultTimeSec === 'number' ? data.defaultTimeSec : 30,
+      defaultTimeSec:
+        typeof data.defaultTimeSec === 'number' && Number.isFinite(data.defaultTimeSec)
+          ? Number(data.defaultTimeSec)
+          : Number(currentSettings.timePerQuestion),
       title: data.title || 'Quizizz Review Materi Ulumul Qur’an II',
       subtitle: data.subtitle || 'Kelompok 12 · STIU Darul Hikmah',
-      deckUpdatedAtMs: typeof data.deckUpdatedAtMs === 'number' ? data.deckUpdatedAtMs : Date.now(),
+      deckUpdatedAtMs: serverUpdatedAtMs || Date.now(),
     };
   } catch {
     return null;
@@ -296,6 +395,7 @@ export async function syncStudentProgress(
 
 export async function loadQuizDeck(adminToken: string): Promise<NadiaQuizDeck> {
   const localAppData = getAppData();
+  const perm = loadPermanentAdminSettings();
 
   try {
     const res = await fetch('/api/kelompok12/quiz', {
@@ -311,18 +411,48 @@ export async function loadQuizDeck(adminToken: string): Promise<NadiaQuizDeck> {
       const data = (await res.json()) as { deck?: unknown };
       if (data.deck) {
         const serverDeck = sanitizeNadiaQuizDeck(data.deck);
+        const localSavedAtMs = Math.max(
+          perm?.savedAtMs ?? 0,
+          localAppData.locallyModified ? localAppData.updatedAtMs || 0 : 0
+        );
 
-        // Jika ada perubahan lokal yang belum tersinkron (mis. setelah container restart), pulihkan ke server
-        if (localAppData.locallyModified && localAppData.updatedAtMs > serverDeck.updatedAtMs) {
-          const localDeck = appDataToDeck(localAppData);
+        // Jika ada pengaturan/bank soal tersimpan di localStorage yang lebih baru dari server (mis. setelah server restart ke default 30 dtk)
+        if (localSavedAtMs > 0 && localSavedAtMs > serverDeck.updatedAtMs) {
+          const mergedQuestions =
+            localAppData.locallyModified && localAppData.updatedAtMs > serverDeck.updatedAtMs
+              ? localAppData.questions
+              : serverDeck.questions;
+          const mergedDeck = sanitizeNadiaQuizDeck({
+            ...serverDeck,
+            questions: mergedQuestions,
+            defaultTimeSec: Number(perm?.timePerQuestion ?? localAppData.timePerQuestion),
+            timerRule: perm?.timerRule ?? localAppData.timerRule,
+            questionsPerStudent: Math.max(
+              1,
+              Math.min(
+                mergedQuestions.length,
+                Number(perm?.totalQuestions ?? localAppData.totalQuestions) || 1
+              )
+            ),
+            updatedAtMs: localSavedAtMs,
+          });
+
           try {
-            const pushed = await saveQuizDeck(localDeck, adminToken);
+            const pushed = await saveQuizDeck(mergedDeck, adminToken);
             return pushed.deck;
           } catch {
-            return localDeck;
+            return mergedDeck;
           }
         }
 
+        if (serverDeck.updatedAtMs > 0) {
+          savePermanentAdminSettings({
+            timePerQuestion: serverDeck.defaultTimeSec,
+            totalQuestions: serverDeck.questionsPerStudent,
+            timerRule: serverDeck.timerRule,
+            savedAtMs: serverDeck.updatedAtMs,
+          });
+        }
         setAppData(deckToAppData(serverDeck, false), { locallyModified: false });
         return serverDeck;
       }
@@ -343,12 +473,19 @@ export async function saveQuizDeck(
   deck: NadiaQuizDeck;
   savedToServer: boolean;
 }> {
+  const nowMs = Date.now();
   const payload = sanitizeNadiaQuizDeck({
     ...deck,
-    updatedAtMs: Date.now(),
+    updatedAtMs: nowMs,
   });
 
-  // Simpan segera ke memori global window.APP_DATA + localStorage aman (try-catch)
+  // Simpan segera ke localStorage permanen, APP_DATA, & window.APP_DATA
+  savePermanentAdminSettings({
+    timePerQuestion: payload.defaultTimeSec,
+    totalQuestions: payload.questionsPerStudent,
+    timerRule: payload.timerRule,
+    savedAtMs: nowMs,
+  });
   setAppData(deckToAppData(payload, true), { locallyModified: true });
 
   const res = await fetch('/api/kelompok12/quiz', {
@@ -369,6 +506,12 @@ export async function saveQuizDeck(
   const data = (await res.json()) as { deck?: unknown };
   if (data.deck) {
     const saved = sanitizeNadiaQuizDeck(data.deck);
+    savePermanentAdminSettings({
+      timePerQuestion: saved.defaultTimeSec,
+      totalQuestions: saved.questionsPerStudent,
+      timerRule: saved.timerRule,
+      savedAtMs: Math.max(nowMs, saved.updatedAtMs || nowMs),
+    });
     setAppData(deckToAppData(saved, false), { locallyModified: false });
     return { deck: saved, savedToServer: true };
   }
@@ -377,6 +520,7 @@ export async function saveQuizDeck(
 }
 
 export async function resetQuizDeckToDefault(adminToken: string): Promise<NadiaQuizDeck> {
+  clearPermanentAdminSettings();
   const restoredLocal = resetAppDataToDefault();
 
   const res = await fetch('/api/kelompok12/quiz/reset', {
@@ -408,13 +552,24 @@ export async function updateAdminSettings(
   },
   adminToken: string
 ): Promise<NadiaQuizDeck> {
-  // Perbarui APP_DATA lokal seketika agar langsung berlaku & bertahan jika server bermasalah
+  const nowMs = Date.now();
+  const safeTime = Math.max(0, Math.min(600, Math.round(Number(settings.defaultTimeSec))));
+  const safeCount = Math.max(1, Math.min(500, Math.round(Number(settings.questionsPerStudent))));
+
+  // Simpan permanen ke kunci khusus quiz_admin_settings_permanent & APP_DATA sebelum mengirim ke server
+  savePermanentAdminSettings({
+    timePerQuestion: safeTime,
+    totalQuestions: safeCount,
+    timerRule: settings.timerRule,
+    savedAtMs: nowMs,
+  });
+
   setAppData(
     {
-      timePerQuestion: settings.defaultTimeSec,
+      timePerQuestion: safeTime,
       timerRule: settings.timerRule,
-      totalQuestions: settings.questionsPerStudent,
-      updatedAtMs: Date.now(),
+      totalQuestions: safeCount,
+      updatedAtMs: nowMs,
     },
     { locallyModified: true }
   );
@@ -425,16 +580,29 @@ export async function updateAdminSettings(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${adminToken}`,
     },
-    body: JSON.stringify(settings),
+    body: JSON.stringify({
+      defaultTimeSec: safeTime,
+      timerRule: settings.timerRule,
+      questionsPerStudent: safeCount,
+    }),
   });
   if (res.status === 401 || res.status === 403) {
     throw new Error('ADMIN_UNAUTHORIZED');
   }
   if (!res.ok) {
-    throw new Error('Pengaturan tersimpan lokal, namun gagal menyinkronkan ke server.');
+    throw new Error('Pengaturan tersimpan lokal permanen, namun gagal menyinkronkan ke server.');
   }
   const data = (await res.json()) as { deck?: unknown };
   const updatedDeck = data.deck ? sanitizeNadiaQuizDeck(data.deck) : createDefaultNadiaQuizDeck();
+  const syncedAtMs = Math.max(nowMs, updatedDeck.updatedAtMs || nowMs);
+
+  // Pertahankan kunci permanen dengan timestamp terbaru agar tidak pernah tertimpa nilai default 30
+  savePermanentAdminSettings({
+    timePerQuestion: updatedDeck.defaultTimeSec,
+    totalQuestions: updatedDeck.questionsPerStudent,
+    timerRule: updatedDeck.timerRule,
+    savedAtMs: syncedAtMs,
+  });
   setAppData(deckToAppData(updatedDeck, false), { locallyModified: false });
   return updatedDeck;
 }

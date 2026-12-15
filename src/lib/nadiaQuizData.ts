@@ -533,7 +533,7 @@ export function createDefaultNadiaQuizDeck(): NadiaQuizDeck {
       ...q,
       options: [...q.options],
     })),
-    updatedAtMs: Date.now(),
+    updatedAtMs: 0,
   };
 }
 
@@ -633,6 +633,6 @@ export function sanitizeNadiaQuizDeck(raw: unknown): NadiaQuizDeck {
     updatedAtMs:
       typeof obj.updatedAtMs === 'number' && Number.isFinite(obj.updatedAtMs)
         ? obj.updatedAtMs
-        : Date.now(),
+        : 0,
   };
 }

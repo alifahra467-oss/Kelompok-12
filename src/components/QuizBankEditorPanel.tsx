@@ -18,6 +18,7 @@ import { useAdminAuth } from '../context/AdminAuthContext';
 import {
   deckToAppData,
   getAppData,
+  getCurrentSettings,
   setAppData,
 } from '../lib/appDataStore';
 import { setAutoReloadBlocked } from '../lib/appVersion';
@@ -62,7 +63,9 @@ interface QuestionFormState {
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'] as const;
 
-function createEmptyFormState(defaultTimeSec = 30): QuestionFormState {
+function createEmptyFormState(
+  defaultTimeSec = getCurrentSettings().timePerQuestion
+): QuestionFormState {
   return {
     topic: 'Ulumul Qur’an II',
     questionText: '',
@@ -73,7 +76,7 @@ function createEmptyFormState(defaultTimeSec = 30): QuestionFormState {
     correctIndex: 0,
     explanation: '',
     explanationMode: 'TOGGLE',
-    timeLimitSec: defaultTimeSec,
+    timeLimitSec: Number(defaultTimeSec),
     points: 100,
   };
 }
@@ -98,20 +101,20 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
   // State Form Tambah & Edit Soal (Indeks null = Tambah Baru, angka >= 0 = Edit Soal pada indeks tsb)
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [formState, setFormState] = useState<QuestionFormState>(() => {
-    const initial = getAppData();
+    const initial = getCurrentSettings();
     return createEmptyFormState(initial.timePerQuestion);
   });
   const [formTimeInput, setFormTimeInput] = useState<string>(() =>
-    String(getAppData().timePerQuestion)
+    String(getCurrentSettings().timePerQuestion)
   );
 
-  // Pengaturan Header Bank Soal (otomatis terisi dari APP_DATA awal)
+  // Pengaturan Header Bank Soal (otomatis terisi dari quiz_admin_settings_permanent / APP_DATA)
   const [headerDirty, setHeaderDirty] = useState(false);
   const [globalTimeInput, setGlobalTimeInput] = useState<string>(() =>
-    String(getAppData().timePerQuestion)
+    String(getCurrentSettings().timePerQuestion)
   );
   const [questionsCountInput, setQuestionsCountInput] = useState<string>(() =>
-    String(getAppData().totalQuestions)
+    String(getCurrentSettings().totalQuestions)
   );
 
   const isFormDirty =
@@ -226,9 +229,9 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
 
     setSaving(true);
     setErrorMsg(null);
-    // Langsung perbarui state lokal & window.APP_DATA agar UI langsung merespons
+    // Langsung perbarui state lokal & window.APP_DATA & quiz_admin_settings_permanent agar UI langsung merespons
     setDeck(nextDeck);
-    setAppData(deckToAppData(nextDeck, true), { locallyModified: true });
+    setAppData(deckToAppData(nextDeck, true), { locallyModified: true, persistPermanent: true });
     saveStoredQuizQuestions(nextDeck.questions);
 
     try {

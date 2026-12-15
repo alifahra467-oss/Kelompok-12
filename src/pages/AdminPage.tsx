@@ -34,6 +34,8 @@ import { useAdminAuth } from '../context/AdminAuthContext';
 import {
   deckToAppData,
   getAppData,
+  getCurrentSettings,
+  savePermanentAdminSettings,
   setAppData,
 } from '../lib/appDataStore';
 import { setAutoReloadBlocked } from '../lib/appVersion';
@@ -155,7 +157,7 @@ function resolveParticipantQuestionResult(
 
 const AdminDashboardContent: React.FC = () => {
   const { adminToken, adminEmail, getFreshAdminToken, logoutAdmin } = useAdminAuth();
-  const initialAppData = getAppData();
+  const initialSettings = getCurrentSettings();
 
   const [activeTab, setActiveTab] = useState<AdminTab>('SCOREBOARD');
   const [participants, setParticipants] = useState<AdminParticipantRecord[]>([]);
@@ -170,17 +172,19 @@ const AdminDashboardContent: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [selectedQuestionFilter, setSelectedQuestionFilter] = useState<string>('ALL');
 
-  // State pengaturan waktu admin (otomatis terisi dari APP_DATA)
-  const [timerRule, setTimerRule] = useState<DeckTimerRule>(() => initialAppData.timerRule);
-  const [defaultTimeSec, setDefaultTimeSec] = useState<number>(() => initialAppData.timePerQuestion);
-  const [customSecInput, setCustomSecInput] = useState<string>(() =>
-    String(initialAppData.timePerQuestion)
+  // State pengaturan waktu admin (muat langsung dari quiz_admin_settings_permanent / APP_DATA)
+  const [timerRule, setTimerRule] = useState<DeckTimerRule>(() => initialSettings.timerRule);
+  const [defaultTimeSec, setDefaultTimeSec] = useState<number>(() =>
+    Number(initialSettings.timePerQuestion)
   );
-  const [questionsPerStudent, setQuestionsPerStudent] = useState<number>(
-    () => initialAppData.totalQuestions
+  const [customSecInput, setCustomSecInput] = useState<string>(() =>
+    String(initialSettings.timePerQuestion)
+  );
+  const [questionsPerStudent, setQuestionsPerStudent] = useState<number>(() =>
+    Number(initialSettings.totalQuestions)
   );
   const [questionsCountInput, setQuestionsCountInput] = useState<string>(() =>
-    String(initialAppData.totalQuestions)
+    String(initialSettings.totalQuestions)
   );
   const [settingsDirty, setSettingsDirty] = useState(false);
   const settingsDirtyRef = useRef(false);
@@ -292,7 +296,7 @@ const AdminDashboardContent: React.FC = () => {
           const freshDeck = await loadQuizDeck(adminToken);
           setDeck(freshDeck);
           deckUpdatedAtRef.current = freshDeck.updatedAtMs;
-          if (!settingsDirty) {
+          if (!settingsDirtyRef.current) {
             setTimerRule(freshDeck.timerRule);
             setDefaultTimeSec(freshDeck.defaultTimeSec);
             setCustomSecInput(String(freshDeck.defaultTimeSec));
@@ -326,7 +330,18 @@ const AdminDashboardContent: React.FC = () => {
       window.removeEventListener('focus', handleWake);
       document.removeEventListener('visibilitychange', handleWake);
     };
-  }, [adminToken, livePolling, activeTab, logoutAdmin, settingsDirty]);
+  }, [adminToken, livePolling, activeTab, logoutAdmin]);
+
+  // Saat tab Pengaturan dibuka kembali, pastikan kotak input menampilkan angka terakhir yang tersimpan
+  useEffect(() => {
+    if (activeTab !== 'SETTINGS' || settingsDirtyRef.current) return;
+    const saved = getCurrentSettings();
+    setTimerRule(saved.timerRule);
+    setDefaultTimeSec(Number(saved.timePerQuestion));
+    setCustomSecInput(String(saved.timePerQuestion));
+    setQuestionsPerStudent(Number(saved.totalQuestions));
+    setQuestionsCountInput(String(saved.totalQuestions));
+  }, [activeTab]);
 
   const questionLookup = useMemo(() => {
     const map = new Map<string, { indexNumber: number; topic: string; questionText: string }>();
@@ -527,15 +542,22 @@ const AdminDashboardContent: React.FC = () => {
     setQuestionsPerStudent(resolvedCount);
     setQuestionsCountInput(String(resolvedCount));
 
-    // Perbarui langsung APP_DATA lokal & deck state agar langsung terasa responsif
+    const nowMs = Date.now();
+    // Simpan permanen ke localStorage (quiz_admin_settings_permanent) & APP_DATA
+    savePermanentAdminSettings({
+      timePerQuestion: resolvedTimeSec,
+      totalQuestions: resolvedCount,
+      timerRule,
+      savedAtMs: nowMs,
+    });
     setAppData(
       {
         timePerQuestion: resolvedTimeSec,
         timerRule,
         totalQuestions: resolvedCount,
-        updatedAtMs: Date.now(),
+        updatedAtMs: nowMs,
       },
-      { locallyModified: true }
+      { locallyModified: true, persistPermanent: true }
     );
     setDeck((prev) =>
       prev
@@ -544,7 +566,7 @@ const AdminDashboardContent: React.FC = () => {
             defaultTimeSec: resolvedTimeSec,
             timerRule,
             questionsPerStudent: resolvedCount,
-            updatedAtMs: Date.now(),
+            updatedAtMs: nowMs,
           }
         : prev
     );
