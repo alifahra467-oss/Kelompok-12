@@ -1,4 +1,5 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { AppUpdateWatcher } from './components/AppUpdateWatcher';
 import { ErrorBoundary } from './components/StatusViews';
 import { AdminAuthProvider } from './context/AdminAuthContext';
 import { AdminPage } from './pages/AdminPage';
@@ -10,6 +11,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <AdminAuthProvider>
+        <AppUpdateWatcher />
         <BrowserRouter>
           <Routes>
             <Route path="/" element={<HomePage />} />

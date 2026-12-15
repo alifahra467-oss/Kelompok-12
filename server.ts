@@ -100,8 +100,52 @@ async function startServer() {
     next();
   };
 
+  const BOOT_ID = crypto.randomBytes(6).toString('hex');
+  let cachedProdVersion: string | null = null;
+  const getAppBuildVersion = (): string => {
+    if (process.env.NODE_ENV === 'production') {
+      if (cachedProdVersion) return cachedProdVersion;
+      try {
+        const distIndex = path.join(__dirname, 'dist', 'index.html');
+        if (fs.existsSync(distIndex)) {
+          const content = fs.readFileSync(distIndex, 'utf8');
+          cachedProdVersion = crypto.createHash('sha256').update(content).digest('hex').slice(0, 12);
+          return cachedProdVersion;
+        }
+      } catch {
+        // Fallback to boot id
+      }
+      cachedProdVersion = BOOT_ID;
+      return cachedProdVersion;
+    }
+
+    try {
+      const watchPaths = [
+        path.join(__dirname, 'index.html'),
+        path.join(__dirname, 'src', 'App.tsx'),
+        path.join(__dirname, 'src', 'pages', 'HomePage.tsx'),
+        path.join(__dirname, 'src', 'pages', 'QuizPlayPage.tsx'),
+        path.join(__dirname, 'src', 'pages', 'AdminPage.tsx'),
+        path.join(__dirname, 'src', 'pages', 'QuizEditorPage.tsx'),
+        path.join(__dirname, 'src', 'lib', 'nadiaQuizData.ts'),
+        path.join(__dirname, 'server.ts'),
+      ];
+      let maxMtime = 0;
+      for (const p of watchPaths) {
+        if (fs.existsSync(p)) {
+          const mtime = Math.floor(fs.statSync(p).mtimeMs);
+          if (mtime > maxMtime) maxMtime = mtime;
+        }
+      }
+      return `dev_${BOOT_ID}_${maxMtime}`;
+    } catch {
+      return `dev_${BOOT_ID}`;
+    }
+  };
+
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', serverTimeMs: Date.now() });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ status: 'ok', appVersion: getAppBuildVersion(), serverTimeMs: Date.now() });
   });
 
   app.get('/api/time', (_req, res) => {
@@ -535,9 +579,21 @@ async function startServer() {
     return allIds.slice(0, targetCount);
   };
 
+  // Versi aplikasi & revisi bank soal untuk auto-update web tanpa perlu hard-refresh
+  app.get('/api/version', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.json({
+      appVersion: getAppBuildVersion(),
+      deckUpdatedAtMs: kelompok12QuizDeck.updatedAtMs,
+      serverTimeMs: Date.now(),
+    });
+  });
+
   // Konfigurasi publik non-rahasia untuk layar masuk mahasiswi (jumlah soal & info waktu admin)
   app.get('/api/kelompok12/public-config', (_req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
     res.json({
       title: kelompok12QuizDeck.title,
       subtitle: kelompok12QuizDeck.subtitle,
@@ -548,6 +604,8 @@ async function startServer() {
         kelompok12QuizDeck.questions.length
       ),
       totalBankQuestions: kelompok12QuizDeck.questions.length,
+      deckUpdatedAtMs: kelompok12QuizDeck.updatedAtMs,
+      appVersion: getAppBuildVersion(),
     });
   });
 
@@ -616,6 +674,103 @@ async function startServer() {
       defaultTimeSec: kelompok12QuizDeck.defaultTimeSec,
       title: kelompok12QuizDeck.title,
       subtitle: kelompok12QuizDeck.subtitle,
+      deckUpdatedAtMs: kelompok12QuizDeck.updatedAtMs,
+      appVersion: getAppBuildVersion(),
+    });
+  });
+
+  // Sinkronisasi daftar soal & pengaturan terbaru untuk sesi peserta yang sedang terbuka
+  app.get('/api/kelompok12/participants/:participantId/sync', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const { participantId } = req.params;
+    const authHeader = req.headers.authorization;
+    const token =
+      typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+        ? authHeader.slice(7).trim()
+        : '';
+
+    const idx = kelompok12Participants.findIndex((p) => p.participantId === participantId);
+    if (idx < 0) {
+      res.status(404).json({ error: 'Data peserta tidak ditemukan.' });
+      return;
+    }
+
+    const existing = kelompok12Participants[idx];
+    const incomingHash = crypto.createHash('sha256').update(token, 'utf8').digest();
+    const storedHash = Buffer.from(existing.studentTokenHash, 'hex');
+    if (
+      !token ||
+      incomingHash.length !== storedHash.length ||
+      !crypto.timingSafeEqual(incomingHash, storedHash)
+    ) {
+      res.status(403).json({ error: 'Token sesi peserta tidak valid.' });
+      return;
+    }
+
+    const assignedIds = assignOrderedQuestionsForParticipant(kelompok12QuizDeck);
+    const questionMap = new Map(kelompok12QuizDeck.questions.map((q) => [q.id, q]));
+    const assignedQuestions = assignedIds
+      .map((id) => questionMap.get(id))
+      .filter((q): q is NonNullable<typeof q> => Boolean(q));
+
+    const prevById = new Map<string, QuestionResultDetail>();
+    existing.questionIds.forEach((qid, pos) => {
+      const detail = existing.questionResults?.[pos];
+      if (detail) {
+        prevById.set(qid, detail);
+      } else {
+        prevById.set(qid, {
+          questionId: qid,
+          outcome: existing.questionOutcomes?.[pos] ?? 'pending',
+          responseTimeMs: null,
+          answeredAtMs: null,
+        });
+      }
+    });
+
+    const idsChanged =
+      assignedIds.length !== existing.questionIds.length ||
+      assignedIds.some((qid, pos) => qid !== existing.questionIds[pos]);
+
+    if (idsChanged) {
+      const nextResults: QuestionResultDetail[] = assignedIds.map((qid) => {
+        const old = prevById.get(qid);
+        return (
+          old ?? {
+            questionId: qid,
+            outcome: 'pending',
+            responseTimeMs: null,
+            answeredAtMs: null,
+          }
+        );
+      });
+      const nextOutcomes: QuestionOutcome[] = nextResults.map((r) => r.outcome);
+      const answeredCount = nextOutcomes.filter((o) => o !== 'pending').length;
+      const correctCount = nextOutcomes.filter((o) => o === 'correct').length;
+      const accuracy = answeredCount > 0 ? Math.round((correctCount / answeredCount) * 100) : 0;
+
+      kelompok12Participants[idx] = {
+        ...existing,
+        questionIds: assignedIds,
+        firstQuestionId: assignedIds[0] ?? '',
+        questionOutcomes: nextOutcomes,
+        questionResults: nextResults,
+        answeredCount,
+        correctCount,
+        accuracy,
+        updatedAtMs: Date.now(),
+      };
+      persistParticipants();
+    }
+
+    res.json({
+      questions: assignedQuestions,
+      timerRule: kelompok12QuizDeck.timerRule,
+      defaultTimeSec: kelompok12QuizDeck.defaultTimeSec,
+      title: kelompok12QuizDeck.title,
+      subtitle: kelompok12QuizDeck.subtitle,
+      deckUpdatedAtMs: kelompok12QuizDeck.updatedAtMs,
+      appVersion: getAppBuildVersion(),
     });
   });
 
@@ -765,7 +920,11 @@ async function startServer() {
         questionResults: results,
       };
     });
-    res.json({ participants: safeList });
+    res.json({
+      participants: safeList,
+      deckUpdatedAtMs: kelompok12QuizDeck.updatedAtMs,
+      appVersion: getAppBuildVersion(),
+    });
   });
 
   app.delete('/api/admin/participants/:participantId', requireAdminAuth, (req, res) => {
@@ -829,8 +988,23 @@ async function startServer() {
 
   if (process.env.NODE_ENV === 'production') {
     const distDir = path.join(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   } else {

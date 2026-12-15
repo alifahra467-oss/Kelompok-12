@@ -26,6 +26,7 @@ import {
 import { ArabicText } from '../components/ArabicText';
 import { MidnightWatermark } from '../components/MidnightWatermark';
 import { MuslimahAvatar, computeMuslimahAvatarId } from '../components/MuslimahAvatar';
+import { setAutoReloadBlocked } from '../lib/appVersion';
 import type { DeckTimerRule, NadiaQuizQuestion } from '../lib/nadiaQuizData';
 import {
   playCorrectSound,
@@ -38,6 +39,7 @@ import {
 import {
   fetchPublicQuizConfig,
   registerStudentParticipant,
+  syncSessionDeck,
   syncStudentProgress,
   type PublicQuizConfig,
   type QuestionResultDetail,
@@ -162,10 +164,12 @@ export const QuizPlayPage: React.FC = () => {
   const lastWarningKeyRef = useRef<string>('');
   const elapsedMsByQidRef = useRef<Record<string, number>>({});
   const activeVisitRef = useRef<{ qid: string; enteredAtMs: number } | null>(null);
+  const sessionDeckUpdatedAtRef = useRef<number>(0);
 
   // Konfigurasi kuis publik (durasi waktu diatur oleh Admin)
   const [config, setConfig] = useState<PublicQuizConfig | null>(null);
   const [loadingConfig, setLoadingConfig] = useState(true);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
   // Fase: ENTRY (Isi Nama Mahasiswi + Avatar Muslimah) -> PLAYING (Soal Berurutan Sama) -> FINISHED
   const [phase, setPhase] = useState<'ENTRY' | 'PLAYING' | 'FINISHED'>('ENTRY');
@@ -187,6 +191,13 @@ export const QuizPlayPage: React.FC = () => {
   const [remainingByQid, setRemainingByQid] = useState<Record<string, number>>({});
   const [openExplanationMap, setOpenExplanationMap] = useState<Record<string, boolean>>({});
 
+  // Lindungi input nama / progres kuis aktif dari auto-reload versi web
+  const shouldBlockAutoReload = phase !== 'ENTRY' || nameInput.trim().length > 0;
+  useEffect(() => {
+    setAutoReloadBlocked(shouldBlockAutoReload);
+    return () => setAutoReloadBlocked(false);
+  }, [shouldBlockAutoReload]);
+
   useEffect(() => {
     let active = true;
     void fetchPublicQuizConfig().then((loaded) => {
@@ -198,6 +209,88 @@ export const QuizPlayPage: React.FC = () => {
       active = false;
     };
   }, []);
+
+  // Sinkronisasi langsung ketika Admin merevisi soal atau pengaturan di /editor atau /admin
+  useEffect(() => {
+    let active = true;
+
+    const checkDeckUpdates = async () => {
+      const fresh = await fetchPublicQuizConfig();
+      if (!active) return;
+      setConfig(fresh);
+
+      if (
+        (phase === 'PLAYING' || phase === 'FINISHED') &&
+        session &&
+        typeof fresh.deckUpdatedAtMs === 'number' &&
+        fresh.deckUpdatedAtMs > 0 &&
+        fresh.deckUpdatedAtMs !== sessionDeckUpdatedAtRef.current
+      ) {
+        const synced = await syncSessionDeck(session.participantId, session.studentToken);
+        if (!active || !synced) return;
+
+        sessionDeckUpdatedAtRef.current = synced.deckUpdatedAtMs;
+        setSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                questions: synced.questions,
+                timerRule: synced.timerRule,
+                defaultTimeSec: synced.defaultTimeSec,
+                title: synced.title,
+                subtitle: synced.subtitle,
+                deckUpdatedAtMs: synced.deckUpdatedAtMs,
+              }
+            : prev
+        );
+        setCurrentIdx((idx) => Math.max(0, Math.min(idx, synced.questions.length - 1)));
+        setRemainingByQid((prev) => {
+          const next = { ...prev };
+          synced.questions.forEach((q) => {
+            const targetLimit =
+              synced.timerRule === 'PER_QUESTION' ? q.timeLimitSec : synced.defaultTimeSec;
+            if (next[q.id] === undefined) {
+              next[q.id] = targetLimit;
+            } else if (
+              synced.timerRule !== session.timerRule ||
+              synced.defaultTimeSec !== session.defaultTimeSec
+            ) {
+              // Sesuaikan batas waktu hanya untuk soal yang belum habis waktunya
+              if (next[q.id] > 0) {
+                next[q.id] = targetLimit === 0 ? 0 : Math.min(next[q.id], targetLimit);
+              }
+            }
+          });
+          return next;
+        });
+        setSyncNotice('Revisi soal/pengaturan terbaru dari Admin telah diterapkan.');
+        window.setTimeout(() => {
+          if (active) setSyncNotice(null);
+        }, 4000);
+      }
+    };
+
+    const intervalMs = phase === 'ENTRY' ? 4000 : 5000;
+    const intervalId = window.setInterval(() => {
+      void checkDeckUpdates();
+    }, intervalMs);
+
+    const handleWake = () => {
+      if (document.visibilityState === 'visible') {
+        void checkDeckUpdates();
+      }
+    };
+
+    window.addEventListener('focus', handleWake);
+    document.addEventListener('visibilitychange', handleWake);
+
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleWake);
+      document.removeEventListener('visibilitychange', handleWake);
+    };
+  }, [phase, session]);
 
   useEffect(() => {
     const onFsChange = () => {
@@ -365,6 +458,7 @@ export const QuizPlayPage: React.FC = () => {
       lastWarningKeyRef.current = '';
       elapsedMsByQidRef.current = {};
       activeVisitRef.current = null;
+      sessionDeckUpdatedAtRef.current = newSession.deckUpdatedAtMs ?? config?.deckUpdatedAtMs ?? 0;
       const initialRemaining: Record<string, number> = {};
       newSession.questions.forEach((q) => {
         initialRemaining[q.id] =
@@ -472,6 +566,7 @@ export const QuizPlayPage: React.FC = () => {
     lastWarningKeyRef.current = '';
     elapsedMsByQidRef.current = {};
     activeVisitRef.current = null;
+    sessionDeckUpdatedAtRef.current = 0;
     setSession(null);
     setAnswers({});
     setRemainingByQid({});
@@ -479,6 +574,7 @@ export const QuizPlayPage: React.FC = () => {
     setCurrentIdx(0);
     setNameInput('');
     setEntryError(null);
+    setSyncNotice(null);
     setPhase('ENTRY');
     void fetchPublicQuizConfig().then((fresh) => setConfig(fresh));
   };
@@ -793,6 +889,12 @@ export const QuizPlayPage: React.FC = () => {
 
           {/* Panggung Utama Quizizz */}
           <main className="relative z-10 flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-6 py-4 sm:py-6 flex flex-col justify-between gap-4">
+            {syncNotice && (
+              <div className="rounded-xl border border-emerald-400/50 bg-emerald-500/18 px-4 py-2.5 text-xs font-semibold text-emerald-200 text-left">
+                {syncNotice}
+              </div>
+            )}
+
             {/* Kotak Pertanyaan */}
             <div
               className="rounded-[20px] border border-[#7cc4ff]/22 px-5 py-6 sm:px-9 sm:py-8 shadow-[0_18px_45px_rgba(0,0,0,0.35)] backdrop-blur-[14px] space-y-4 flex flex-col justify-between"

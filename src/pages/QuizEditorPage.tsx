@@ -16,6 +16,7 @@ import {
 import { AdminAuthGate } from '../components/AdminAuthGate';
 import { MidnightWatermark } from '../components/MidnightWatermark';
 import { useAdminAuth } from '../context/AdminAuthContext';
+import { setAutoReloadBlocked } from '../lib/appVersion';
 import {
   DEFAULT_NADIA_QUESTIONS,
   EXPLANATION_MODE_LABELS,
@@ -24,6 +25,7 @@ import {
   type NadiaQuizQuestion,
 } from '../lib/nadiaQuizData';
 import {
+  fetchPublicQuizConfig,
   loadQuizDeck,
   resetQuizDeckToDefault,
   saveQuizDeck,
@@ -40,6 +42,12 @@ const QuizEditorContent: React.FC = () => {
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [serverUpdatePending, setServerUpdatePending] = useState(false);
+
+  useEffect(() => {
+    setAutoReloadBlocked(dirty);
+    return () => setAutoReloadBlocked(false);
+  }, [dirty]);
 
   useEffect(() => {
     if (!adminToken) return;
@@ -64,6 +72,60 @@ const QuizEditorContent: React.FC = () => {
       active = false;
     };
   }, [adminToken, logoutAdmin]);
+
+  // Pantau pembaruan bank soal dari server (misal pengaturan waktu dari Admin atau sesi lain)
+  useEffect(() => {
+    if (!adminToken || !deck) return;
+    let active = true;
+
+    const checkServerDeck = async () => {
+      if (saving) return;
+      const fresh = await fetchPublicQuizConfig();
+      if (!active || !fresh.deckUpdatedAtMs) return;
+      if (fresh.deckUpdatedAtMs <= deck.updatedAtMs) return;
+
+      if (!dirty) {
+        try {
+          const reloaded = await loadQuizDeck(adminToken);
+          if (!active) return;
+          setDeck(reloaded);
+          setSelectedId((curr) =>
+            reloaded.questions.some((q) => q.id === curr)
+              ? curr
+              : reloaded.questions[0]?.id ?? ''
+          );
+          setServerUpdatePending(false);
+          setNotice('Bank soal otomatis diperbarui ke versi terbaru dari server.');
+          window.setTimeout(() => {
+            if (active) setNotice(null);
+          }, 3500);
+        } catch {
+          // Non-blocking
+        }
+      } else {
+        setServerUpdatePending(true);
+      }
+    };
+
+    const timer = window.setInterval(() => {
+      void checkServerDeck();
+    }, 8000);
+
+    const handleWake = () => {
+      if (document.visibilityState === 'visible') {
+        void checkServerDeck();
+      }
+    };
+    window.addEventListener('focus', handleWake);
+    document.addEventListener('visibilitychange', handleWake);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', handleWake);
+      document.removeEventListener('visibilitychange', handleWake);
+    };
+  }, [adminToken, deck, dirty, saving]);
 
   const showFeedback = (msg: string) => {
     setNotice(msg);
@@ -275,6 +337,34 @@ const QuizEditorContent: React.FC = () => {
       </header>
 
       <main className="relative z-10 flex-1 max-w-7xl w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6">
+        {serverUpdatePending && (
+          <div className="rounded-xl border border-[#f3cf73]/55 bg-[#e5b94c]/15 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-[#f3cf73]">
+            <span className="font-semibold">
+              Ada pembaruan terbaru pada bank soal di server.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                if (!adminToken) return;
+                void loadQuizDeck(adminToken).then((reloaded) => {
+                  setDeck(reloaded);
+                  setDirty(false);
+                  setServerUpdatePending(false);
+                  setSelectedId((curr) =>
+                    reloaded.questions.some((q) => q.id === curr)
+                      ? curr
+                      : reloaded.questions[0]?.id ?? ''
+                  );
+                  showFeedback('Versi terbaru dari server berhasil dimuat.');
+                });
+              }}
+              className="px-3.5 py-1.5 rounded-lg bg-[#e5b94c] text-[#041524] text-xs font-extrabold hover:brightness-105"
+            >
+              Muat Versi Terbaru
+            </button>
+          </div>
+        )}
+
         {notice && (
           <div className="rounded-xl border border-emerald-400/50 bg-emerald-500/18 px-4 py-3 text-xs sm:text-sm font-semibold text-emerald-200 text-left">
             {notice}

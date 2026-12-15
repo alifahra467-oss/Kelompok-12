@@ -13,6 +13,8 @@ export interface PublicQuizConfig {
   timerRule: DeckTimerRule;
   questionsPerStudent: number;
   totalBankQuestions: number;
+  deckUpdatedAtMs?: number;
+  appVersion?: string;
 }
 
 export interface RegisteredParticipantSession {
@@ -25,6 +27,16 @@ export interface RegisteredParticipantSession {
   defaultTimeSec: number;
   title: string;
   subtitle: string;
+  deckUpdatedAtMs?: number;
+}
+
+export interface SyncedSessionDeck {
+  questions: NadiaQuizQuestion[];
+  timerRule: DeckTimerRule;
+  defaultTimeSec: number;
+  title: string;
+  subtitle: string;
+  deckUpdatedAtMs: number;
 }
 
 export type QuestionOutcome = 'correct' | 'wrong' | 'timeout' | 'pending';
@@ -79,6 +91,11 @@ export async function fetchPublicQuizConfig(): Promise<PublicQuizConfig> {
           typeof data.totalBankQuestions === 'number' && data.totalBankQuestions > 0
             ? data.totalBankQuestions
             : fallback.questions.length,
+        deckUpdatedAtMs:
+          typeof data.deckUpdatedAtMs === 'number' && Number.isFinite(data.deckUpdatedAtMs)
+            ? data.deckUpdatedAtMs
+            : undefined,
+        appVersion: typeof data.appVersion === 'string' ? data.appVersion : undefined,
       };
     }
   } catch {
@@ -118,7 +135,38 @@ export async function registerStudentParticipant(
     defaultTimeSec: typeof data.defaultTimeSec === 'number' ? data.defaultTimeSec : 30,
     title: data.title || 'Quizizz Review Materi Ulumul Qur’an II',
     subtitle: data.subtitle || 'Kelompok 12 · STIU Darul Hikmah',
+    deckUpdatedAtMs: typeof data.deckUpdatedAtMs === 'number' ? data.deckUpdatedAtMs : 0,
   };
+}
+
+export async function syncSessionDeck(
+  participantId: string,
+  studentToken: string
+): Promise<SyncedSessionDeck | null> {
+  try {
+    const res = await fetch(
+      `/api/kelompok12/participants/${encodeURIComponent(participantId)}/sync`,
+      {
+        cache: 'no-store',
+        headers: {
+          Authorization: `Bearer ${studentToken}`,
+        },
+      }
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as Partial<SyncedSessionDeck>;
+    if (!Array.isArray(data.questions)) return null;
+    return {
+      questions: data.questions,
+      timerRule: data.timerRule === 'PER_QUESTION' ? 'PER_QUESTION' : 'GLOBAL',
+      defaultTimeSec: typeof data.defaultTimeSec === 'number' ? data.defaultTimeSec : 30,
+      title: data.title || 'Quizizz Review Materi Ulumul Qur’an II',
+      subtitle: data.subtitle || 'Kelompok 12 · STIU Darul Hikmah',
+      deckUpdatedAtMs: typeof data.deckUpdatedAtMs === 'number' ? data.deckUpdatedAtMs : Date.now(),
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function syncStudentProgress(
@@ -249,9 +297,12 @@ export async function updateAdminSettings(
   return data.deck ? sanitizeNadiaQuizDeck(data.deck) : createDefaultNadiaQuizDeck();
 }
 
-export async function fetchAdminParticipants(
+export async function fetchAdminParticipantsSnapshot(
   adminToken: string
-): Promise<AdminParticipantRecord[]> {
+): Promise<{
+  participants: AdminParticipantRecord[];
+  deckUpdatedAtMs: number | null;
+}> {
   const res = await fetch('/api/admin/participants', {
     cache: 'no-store',
     headers: {
@@ -264,8 +315,21 @@ export async function fetchAdminParticipants(
   if (!res.ok) {
     throw new Error('Gagal memuat daftar peserta.');
   }
-  const data = (await res.json()) as { participants?: AdminParticipantRecord[] };
-  return Array.isArray(data.participants) ? data.participants : [];
+  const data = (await res.json()) as {
+    participants?: AdminParticipantRecord[];
+    deckUpdatedAtMs?: number;
+  };
+  return {
+    participants: Array.isArray(data.participants) ? data.participants : [],
+    deckUpdatedAtMs: typeof data.deckUpdatedAtMs === 'number' ? data.deckUpdatedAtMs : null,
+  };
+}
+
+export async function fetchAdminParticipants(
+  adminToken: string
+): Promise<AdminParticipantRecord[]> {
+  const snapshot = await fetchAdminParticipantsSnapshot(adminToken);
+  return snapshot.participants;
 }
 
 export async function deleteAdminParticipant(

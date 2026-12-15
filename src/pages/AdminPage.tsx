@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -28,11 +28,12 @@ import { AdminAuthGate } from '../components/AdminAuthGate';
 import { MidnightWatermark } from '../components/MidnightWatermark';
 import { MuslimahAvatar } from '../components/MuslimahAvatar';
 import { useAdminAuth } from '../context/AdminAuthContext';
+import { setAutoReloadBlocked } from '../lib/appVersion';
 import type { DeckTimerRule, NadiaQuizDeck } from '../lib/nadiaQuizData';
 import {
   clearAdminParticipants,
   deleteAdminParticipant,
-  fetchAdminParticipants,
+  fetchAdminParticipantsSnapshot,
   loadQuizDeck,
   updateAdminSettings,
   type AdminParticipantRecord,
@@ -165,11 +166,19 @@ const AdminDashboardContent: React.FC = () => {
   const [defaultTimeSec, setDefaultTimeSec] = useState<number>(30);
   const [customSecInput, setCustomSecInput] = useState<string>('30');
   const [questionsPerStudent, setQuestionsPerStudent] = useState<number>(15);
+  const [settingsDirty, setSettingsDirty] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
+
+  const deckUpdatedAtRef = useRef<number>(0);
 
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+
+  useEffect(() => {
+    setAutoReloadBlocked(settingsDirty);
+    return () => setAutoReloadBlocked(false);
+  }, [settingsDirty]);
 
   const showNotice = (msg: string) => {
     setNotice(msg);
@@ -187,17 +196,19 @@ const AdminDashboardContent: React.FC = () => {
       }
       setErrorMsg(null);
       try {
-        const [loadedParticipants, loadedDeck] = await Promise.all([
-          fetchAdminParticipants(adminToken),
+        const [snapshot, loadedDeck] = await Promise.all([
+          fetchAdminParticipantsSnapshot(adminToken),
           loadQuizDeck(adminToken),
         ]);
-        setParticipants(loadedParticipants);
+        setParticipants(snapshot.participants);
         setDeck(loadedDeck);
-        if (!silent) {
+        deckUpdatedAtRef.current = loadedDeck.updatedAtMs;
+        if (!silent || !settingsDirty) {
           setTimerRule(loadedDeck.timerRule);
           setDefaultTimeSec(loadedDeck.defaultTimeSec);
           setCustomSecInput(String(loadedDeck.defaultTimeSec));
           setQuestionsPerStudent(loadedDeck.questionsPerStudent);
+          setSettingsDirty(false);
         }
       } catch (err) {
         if (err instanceof Error && err.message === 'ADMIN_UNAUTHORIZED') {
@@ -212,31 +223,62 @@ const AdminDashboardContent: React.FC = () => {
         setRefreshing(false);
       }
     },
-    [adminToken, logoutAdmin]
+    [adminToken, logoutAdmin, settingsDirty]
   );
 
   useEffect(() => {
     void loadAllData(false);
   }, [loadAllData]);
 
-  // Pembaruan langsung setiap 4 detik saat Admin memantau Papan Skor atau Hasil Per Soal
+  // Pembaruan langsung peserta + sinkronisasi otomatis revisi soal/pengaturan dari /editor
   useEffect(() => {
-    if (!adminToken || !livePolling || (activeTab !== 'SCOREBOARD' && activeTab !== 'PER_QUESTION')) {
-      return;
-    }
-    const timer = window.setInterval(() => {
-      void fetchAdminParticipants(adminToken)
-        .then((fresh) => {
-          setParticipants(fresh);
-        })
-        .catch((err) => {
-          if (err instanceof Error && err.message === 'ADMIN_UNAUTHORIZED') {
-            logoutAdmin();
+    if (!adminToken || !livePolling) return;
+
+    const pollOnce = async () => {
+      try {
+        const snapshot = await fetchAdminParticipantsSnapshot(adminToken);
+        setParticipants(snapshot.participants);
+        if (
+          snapshot.deckUpdatedAtMs &&
+          snapshot.deckUpdatedAtMs !== deckUpdatedAtRef.current
+        ) {
+          const freshDeck = await loadQuizDeck(adminToken);
+          setDeck(freshDeck);
+          deckUpdatedAtRef.current = freshDeck.updatedAtMs;
+          if (!settingsDirty) {
+            setTimerRule(freshDeck.timerRule);
+            setDefaultTimeSec(freshDeck.defaultTimeSec);
+            setCustomSecInput(String(freshDeck.defaultTimeSec));
+            setQuestionsPerStudent(freshDeck.questionsPerStudent);
           }
-        });
-    }, 4000);
-    return () => window.clearInterval(timer);
-  }, [adminToken, livePolling, activeTab, logoutAdmin]);
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message === 'ADMIN_UNAUTHORIZED') {
+          logoutAdmin();
+        }
+      }
+    };
+
+    const intervalMs =
+      activeTab === 'SCOREBOARD' || activeTab === 'PER_QUESTION' ? 4000 : 8000;
+    const timer = window.setInterval(() => {
+      void pollOnce();
+    }, intervalMs);
+
+    const handleWake = () => {
+      if (document.visibilityState === 'visible') {
+        void pollOnce();
+      }
+    };
+    window.addEventListener('focus', handleWake);
+    document.addEventListener('visibilitychange', handleWake);
+
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', handleWake);
+      document.removeEventListener('visibilitychange', handleWake);
+    };
+  }, [adminToken, livePolling, activeTab, logoutAdmin, settingsDirty]);
 
   const questionLookup = useMemo(() => {
     const map = new Map<string, { indexNumber: number; topic: string; questionText: string }>();
@@ -426,9 +468,11 @@ const AdminDashboardContent: React.FC = () => {
         adminToken
       );
       setDeck(updated);
+      deckUpdatedAtRef.current = updated.updatedAtMs;
       setDefaultTimeSec(updated.defaultTimeSec);
       setCustomSecInput(String(updated.defaultTimeSec));
       setQuestionsPerStudent(updated.questionsPerStudent);
+      setSettingsDirty(false);
       showNotice(
         updated.timerRule === 'PER_QUESTION'
           ? `Pengaturan tersimpan: menggunakan durasi tiap soal (${updated.questionsPerStudent} soal per mahasiswi).`
@@ -1423,7 +1467,10 @@ const AdminDashboardContent: React.FC = () => {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <button
                     type="button"
-                    onClick={() => setTimerRule('GLOBAL')}
+                    onClick={() => {
+                      setTimerRule('GLOBAL');
+                      setSettingsDirty(true);
+                    }}
                     className={`p-4 rounded-xl border text-left transition-colors ${
                       timerRule === 'GLOBAL'
                         ? 'bg-[#38a3f8]/25 border-[#7cc4ff] text-white'
@@ -1438,7 +1485,10 @@ const AdminDashboardContent: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => setTimerRule('PER_QUESTION')}
+                    onClick={() => {
+                      setTimerRule('PER_QUESTION');
+                      setSettingsDirty(true);
+                    }}
                     className={`p-4 rounded-xl border text-left transition-colors ${
                       timerRule === 'PER_QUESTION'
                         ? 'bg-[#38a3f8]/25 border-[#7cc4ff] text-white'
@@ -1468,6 +1518,7 @@ const AdminDashboardContent: React.FC = () => {
                           onClick={() => {
                             setDefaultTimeSec(preset.value);
                             setCustomSecInput(String(preset.value));
+                            setSettingsDirty(true);
                           }}
                           className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold transition-colors ${
                             active
@@ -1493,6 +1544,7 @@ const AdminDashboardContent: React.FC = () => {
                         value={customSecInput}
                         onChange={(e) => {
                           setCustomSecInput(e.target.value);
+                          setSettingsDirty(true);
                           const parsed = Number(e.target.value);
                           if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 600) {
                             setDefaultTimeSec(Math.round(parsed));
@@ -1520,6 +1572,7 @@ const AdminDashboardContent: React.FC = () => {
                       const maxQ = deck?.questions.length ?? 27;
                       const val = Math.max(1, Math.min(maxQ, Math.round(Number(e.target.value) || 1)));
                       setQuestionsPerStudent(val);
+                      setSettingsDirty(true);
                     }}
                     className="w-28 min-h-[44px] rounded-xl border border-[#7cc4ff]/30 bg-[#041524]/70 px-3.5 py-2 text-sm font-bold text-[#f3cf73] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#38a3f8]"
                   />
