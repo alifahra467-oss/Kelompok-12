@@ -6,13 +6,16 @@ import {
   ArrowUp,
   Check,
   Copy,
-  Play,
+  LogOut,
   Plus,
   RotateCcw,
   Save,
+  ShieldCheck,
   Trash2,
 } from 'lucide-react';
+import { AdminAuthGate } from '../components/AdminAuthGate';
 import { MidnightWatermark } from '../components/MidnightWatermark';
+import { useAdminAuth } from '../context/AdminAuthContext';
 import {
   DEFAULT_NADIA_QUESTIONS,
   EXPLANATION_MODE_LABELS,
@@ -26,30 +29,45 @@ import {
   saveQuizDeck,
 } from '../lib/quizStorage';
 
-export const QuizEditorPage: React.FC = () => {
+const QuizEditorContent: React.FC = () => {
+  const { adminToken, logoutAdmin } = useAdminAuth();
+
   const [deck, setDeck] = useState<NadiaQuizDeck | null>(null);
   const [selectedId, setSelectedId] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
   useEffect(() => {
+    if (!adminToken) return;
     let active = true;
-    void loadQuizDeck().then((loaded) => {
-      if (!active) return;
-      setDeck(loaded);
-      setSelectedId(loaded.questions[0]?.id ?? '');
-      setLoading(false);
-    });
+    void loadQuizDeck(adminToken)
+      .then((loaded) => {
+        if (!active) return;
+        setDeck(loaded);
+        setSelectedId(loaded.questions[0]?.id ?? '');
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (!active) return;
+        if (err instanceof Error && err.message === 'ADMIN_UNAUTHORIZED') {
+          logoutAdmin();
+          return;
+        }
+        setErrorMsg(err instanceof Error ? err.message : 'Gagal memuat bank soal.');
+        setLoading(false);
+      });
     return () => {
       active = false;
     };
-  }, []);
+  }, [adminToken, logoutAdmin]);
 
   const showFeedback = (msg: string) => {
     setNotice(msg);
+    setErrorMsg(null);
     window.setTimeout(() => setNotice(null), 3500);
   };
 
@@ -80,17 +98,22 @@ export const QuizEditorPage: React.FC = () => {
   };
 
   const handleSaveAll = async () => {
-    if (!deck) return;
+    if (!deck || !adminToken) return;
     setSaving(true);
+    setErrorMsg(null);
     try {
-      const res = await saveQuizDeck(deck);
+      const res = await saveQuizDeck(deck, adminToken);
       setDeck(res.deck);
       setDirty(false);
       showFeedback(
-        res.savedToServer
-          ? `Semua perubahan (${res.deck.questions.length} soal) berhasil disimpan.`
-          : 'Perubahan disimpan di perangkat Anda.'
+        `Semua perubahan (${res.deck.questions.length} soal) berhasil disimpan ke server.`
       );
+    } catch (err) {
+      if (err instanceof Error && err.message === 'ADMIN_UNAUTHORIZED') {
+        logoutAdmin();
+        return;
+      }
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan perubahan.');
     } finally {
       setSaving(false);
     }
@@ -165,14 +188,22 @@ export const QuizEditorPage: React.FC = () => {
   };
 
   const handleConfirmReset = async () => {
+    if (!adminToken) return;
     setConfirmResetOpen(false);
     setSaving(true);
+    setErrorMsg(null);
     try {
-      const restored = await resetQuizDeckToDefault();
+      const restored = await resetQuizDeckToDefault(adminToken);
       setDeck(restored);
       setSelectedId(restored.questions[0]?.id ?? '');
       setDirty(false);
       showFeedback(`${restored.questions.length} soal materi awal berhasil dikembalikan.`);
+    } catch (err) {
+      if (err instanceof Error && err.message === 'ADMIN_UNAUTHORIZED') {
+        logoutAdmin();
+        return;
+      }
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal mereset soal.');
     } finally {
       setSaving(false);
     }
@@ -195,25 +226,25 @@ export const QuizEditorPage: React.FC = () => {
         <div className="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
             <Link
-              to="/"
+              to="/admin"
               className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#9ad2ff] hover:text-white transition-colors whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="w-4 h-4" />
-              <span>Sampul Cover</span>
+              <span>Panel Admin</span>
             </Link>
             <span className="text-white/25 hidden sm:inline">|</span>
             <h1 className="hidden sm:block text-sm sm:text-base font-bold text-white truncate">
-              Kelola &amp; Edit Soal Quizizz
+              Kelola &amp; Edit Bank Soal (Admin)
             </h1>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             <Link
-              to="/quiz"
-              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#7cc4ff]/30 bg-[#0b2d4a]/80 text-[#9ad2ff] hover:text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+              to="/admin"
+              className="hidden md:inline-flex min-h-[40px] px-3.5 py-2 rounded-xl border border-[#7cc4ff]/30 bg-[#0b2d4a]/80 text-[#9ad2ff] hover:text-white text-xs sm:text-sm font-semibold items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
             >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              <span>Buka Quizizz</span>
+              <ShieldCheck className="w-4 h-4 text-[#f3cf73]" />
+              <span>Daftar Peserta &amp; Waktu</span>
             </Link>
 
             <button
@@ -230,6 +261,15 @@ export const QuizEditorPage: React.FC = () => {
                 {saving ? 'Menyimpan...' : dirty ? 'Simpan Perubahan*' : 'Simpan Semua'}
               </span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => void logoutAdmin()}
+              className="min-h-[40px] px-3 py-2 rounded-xl border border-rose-400/35 bg-rose-500/12 text-rose-200 hover:bg-rose-500/22 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+              title="Keluar Admin"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
           </div>
         </div>
       </header>
@@ -238,6 +278,12 @@ export const QuizEditorPage: React.FC = () => {
         {notice && (
           <div className="rounded-xl border border-emerald-400/50 bg-emerald-500/18 px-4 py-3 text-xs sm:text-sm font-semibold text-emerald-200 text-left">
             {notice}
+          </div>
+        )}
+
+        {errorMsg && (
+          <div className="rounded-xl border border-rose-400/50 bg-rose-500/18 px-4 py-3 text-xs sm:text-sm font-semibold text-rose-200 text-left">
+            {errorMsg}
           </div>
         )}
 
@@ -297,7 +343,6 @@ export const QuizEditorPage: React.FC = () => {
 
             {/* Workspace 2 Kolom: Daftar Soal & Editor Pertanyaan Aktif */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* Kolom Kiri: Daftar Pertanyaan + Tambah Soal */}
               <aside
                 className="lg:col-span-4 rounded-[20px] border border-[#7cc4ff]/22 p-4 space-y-3 backdrop-blur-[12px]"
                 style={{ backgroundColor: 'rgba(11, 45, 74, 0.7)' }}
@@ -355,7 +400,6 @@ export const QuizEditorPage: React.FC = () => {
                 </div>
               </aside>
 
-              {/* Kolom Kanan: Form Edit Soal & Pengaturan Penjelasan */}
               <section
                 className="lg:col-span-8 rounded-[20px] border border-[#7cc4ff]/22 p-5 sm:p-7 backdrop-blur-[12px] text-left"
                 style={{ backgroundColor: 'rgba(11, 45, 74, 0.74)' }}
@@ -366,7 +410,6 @@ export const QuizEditorPage: React.FC = () => {
                   </p>
                 ) : (
                   <div className="space-y-5">
-                    {/* Header Aksi Soal Aktif */}
                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
                       <div>
                         <div className="text-xs font-bold uppercase tracking-wider text-[#f3cf73]">
@@ -415,7 +458,6 @@ export const QuizEditorPage: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Topik, Poin & Waktu Soal */}
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
                       <div className="sm:col-span-6 space-y-1.5">
                         <label className="block text-xs font-semibold text-[#9ad2ff]">
@@ -434,7 +476,7 @@ export const QuizEditorPage: React.FC = () => {
 
                       <div className="sm:col-span-3 space-y-1.5">
                         <label className="block text-xs font-semibold text-[#9ad2ff]">
-                          Waktu (Detik, 0 = Bebas)
+                          Waktu Soal (Detik)
                         </label>
                         <div className="flex items-center gap-2">
                           <select
@@ -506,7 +548,6 @@ export const QuizEditorPage: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Teks Pertanyaan */}
                     <div className="space-y-1.5">
                       <label className="block text-xs font-semibold text-[#9ad2ff]">
                         Teks Pertanyaan
@@ -522,7 +563,6 @@ export const QuizEditorPage: React.FC = () => {
                       />
                     </div>
 
-                    {/* Pilihan Jawaban & Kunci Jawaban */}
                     <div className="space-y-3">
                       <div className="flex items-center justify-between gap-2">
                         <label className="block text-xs font-semibold text-[#9ad2ff]">
@@ -619,7 +659,6 @@ export const QuizEditorPage: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Pengaturan Melihat Penjelasan & Isi Penjelasan Sendiri */}
                     <div className="rounded-2xl border border-[#e5b94c]/35 bg-[#041524]/65 p-4 sm:p-5 space-y-4">
                       <div className="text-xs font-bold uppercase tracking-wider text-[#f3cf73]">
                         Pengaturan Penjelasan Pertanyaan Ini
@@ -707,7 +746,6 @@ export const QuizEditorPage: React.FC = () => {
         )}
       </main>
 
-      {/* Modal Konfirmasi Reset (In-Page, bukan window.confirm) */}
       {confirmResetOpen && (
         <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
           <div
@@ -738,5 +776,16 @@ export const QuizEditorPage: React.FC = () => {
         </div>
       )}
     </div>
+  );
+};
+
+export const QuizEditorPage: React.FC = () => {
+  return (
+    <AdminAuthGate
+      title="Masuk Admin untuk Edit Soal"
+      subtitle="Masuk menggunakan akun Google alifahra467@gmail.com untuk mengubah daftar pertanyaan, kunci jawaban, waktu tiap soal, dan penjelasan."
+    >
+      <QuizEditorContent />
+    </AdminAuthGate>
   );
 };

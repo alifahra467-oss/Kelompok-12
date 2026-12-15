@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
+import { getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth, type Auth as FirebaseAdminAuth } from 'firebase-admin/auth';
 import {
   ULUMUL_QURAN_QUESTIONS,
   getPublicUlumulQuranQuestions,
@@ -20,23 +22,32 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
+const ALLOWED_ADMIN_EMAIL = 'alifahra467@gmail.com';
 
 function resolveIdentitySecret(): string {
   if (process.env.ARENA_IDENTITY_SECRET && process.env.ARENA_IDENTITY_SECRET.length >= 16) {
     return process.env.ARENA_IDENTITY_SECRET;
   }
-  try {
-    const cfgPath = path.join(__dirname, 'firebase-applet-config.json');
-    const raw = fs.readFileSync(cfgPath, 'utf8');
-    return crypto.createHash('sha256').update(`arena-kelas-2:${raw}`).digest('hex');
-  } catch {
-    return crypto.createHash('sha256').update('arena-kelas-2-fallback-key').digest('hex');
-  }
+  return crypto.randomBytes(32).toString('hex');
 }
 
 const IDENTITY_SECRET = resolveIdentitySecret();
-const ADMIN_ACCESS_PASSWORD = process.env.ADMIN_ACCESS_PASSWORD || 'myadmin123';
-const UNLOCK_TTL_MS = 12 * 60 * 60 * 1000;
+
+function initFirebaseAdminAuth(): FirebaseAdminAuth | null {
+  try {
+    const cfgPath = path.join(__dirname, 'firebase-applet-config.json');
+    if (!fs.existsSync(cfgPath)) return null;
+    const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { projectId?: string };
+    const projectId = typeof raw?.projectId === 'string' ? raw.projectId.trim() : '';
+    if (!projectId || projectId === 'remixed-project-id') return null;
+    const adminApp = getApps().length ? getApp() : initializeApp({ projectId });
+    return getAuth(adminApp);
+  } catch {
+    return null;
+  }
+}
+
+const adminAuth = initFirebaseAdminAuth();
 
 function signStudentIdentity(sessionId: string, participantId: string, proofHash: string): string {
   return crypto
@@ -45,30 +56,49 @@ function signStudentIdentity(sessionId: string, participantId: string, proofHash
     .digest('hex');
 }
 
-function signAdminUnlock(issuedAtMs: number): string {
-  const sig = crypto
-    .createHmac('sha256', IDENTITY_SECRET)
-    .update(`admin-unlock:${issuedAtMs}`)
-    .digest('hex');
-  return `${issuedAtMs}.${sig}`;
-}
-
-function verifyAdminUnlockToken(token: string): boolean {
-  const parts = token.split('.');
-  if (parts.length !== 2) return false;
-  const issuedAtMs = Number(parts[0]);
-  if (!Number.isFinite(issuedAtMs) || Date.now() - issuedAtMs > UNLOCK_TTL_MS || issuedAtMs > Date.now() + 60000) {
-    return false;
+function extractBearerToken(req: express.Request): string | null {
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    return authHeader.slice(7).trim();
   }
-  const expected = signAdminUnlock(issuedAtMs);
-  const a = Buffer.from(token, 'utf8');
-  const b = Buffer.from(expected, 'utf8');
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+  const legacyHeader = req.headers['x-admin-unlock-token'];
+  if (typeof legacyHeader === 'string' && legacyHeader.trim().length > 0) {
+    return legacyHeader.trim();
+  }
+  return null;
 }
 
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
+
+  const verifyAllowedAdminIdToken = async (
+    token: string | null
+  ): Promise<{ ok: true; email: string } | { ok: false; email?: string }> => {
+    if (!token || !adminAuth) return { ok: false };
+    try {
+      const decoded = await adminAuth.verifyIdToken(token);
+      const email = typeof decoded.email === 'string' ? decoded.email.trim().toLowerCase() : '';
+      if (decoded.email_verified === true && email === ALLOWED_ADMIN_EMAIL) {
+        return { ok: true, email };
+      }
+      return { ok: false, email: email || undefined };
+    } catch {
+      return { ok: false };
+    }
+  };
+
+  const requireAdminAuth: express.RequestHandler = async (req, res, next) => {
+    const token = extractBearerToken(req);
+    const result = await verifyAllowedAdminIdToken(token);
+    if (!result.ok) {
+      res.status(403).json({
+        error: `Akses khusus Admin. Hanya akun Google ${ALLOWED_ADMIN_EMAIL} yang diizinkan masuk.`,
+      });
+      return;
+    }
+    next();
+  };
 
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', serverTimeMs: Date.now() });
@@ -162,37 +192,35 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/verify-password', (req, res) => {
-    const { password } = req.body ?? {};
-    if (typeof password !== 'string' || password.length === 0) {
-      res.status(400).json({ valid: false, error: 'Masukkan kata sandi admin terlebih dahulu.' });
+  app.post('/api/admin/verify-google', async (req, res) => {
+    const bearer = extractBearerToken(req);
+    const bodyToken = typeof req.body?.idToken === 'string' ? req.body.idToken : null;
+    const token = bearer || bodyToken;
+
+    if (!adminAuth) {
+      res.status(503).json({
+        authorized: false,
+        error: 'Layanan autentikasi Google Admin belum siap.',
+      });
       return;
     }
 
-    const inputHash = crypto.createHash('sha256').update(password, 'utf8').digest();
-    const expectedHash = crypto.createHash('sha256').update(ADMIN_ACCESS_PASSWORD, 'utf8').digest();
-    const valid = crypto.timingSafeEqual(inputHash, expectedHash);
-
-    if (!valid) {
-      res.status(401).json({ valid: false, error: 'Kata sandi admin tidak sesuai.' });
+    const result = await verifyAllowedAdminIdToken(token);
+    if (!result.ok) {
+      res.status(403).json({
+        authorized: false,
+        email: result.email ?? null,
+        error: result.email
+          ? `Akses ditolak untuk ${result.email}. Hanya akun Google ${ALLOWED_ADMIN_EMAIL} yang boleh masuk sebagai Admin.`
+          : `Sesi Google tidak valid atau belum terverifikasi. Masuk dengan akun ${ALLOWED_ADMIN_EMAIL}.`,
+      });
       return;
     }
 
-    const issuedAtMs = Date.now();
     res.json({
-      valid: true,
-      unlockToken: signAdminUnlock(issuedAtMs),
-      issuedAtMs,
+      authorized: true,
+      email: result.email,
     });
-  });
-
-  app.post('/api/admin/verify-unlock', (req, res) => {
-    const { unlockToken } = req.body ?? {};
-    if (typeof unlockToken !== 'string') {
-      res.json({ valid: false });
-      return;
-    }
-    res.json({ valid: verifyAdminUnlockToken(unlockToken) });
   });
 
   // Self-paced 15-question Ulumul Qur'an Multiple-Choice Quiz
@@ -333,12 +361,7 @@ async function startServer() {
     });
   });
 
-  app.get('/api/quiz/ulumul-quran/attempts', (req, res) => {
-    const token = req.headers['x-admin-unlock-token'];
-    if (typeof token !== 'string' || !verifyAdminUnlockToken(token)) {
-      res.status(403).json({ error: 'Akses khusus admin.' });
-      return;
-    }
+  app.get('/api/quiz/ulumul-quran/attempts', requireAdminAuth, (_req, res) => {
     res.json({ attempts: quizAttempts });
   });
 
@@ -411,29 +434,20 @@ async function startServer() {
     res.json({ ok: true, checkinId: cleanId });
   });
 
-  app.get('/api/admin/student-checkins', (req, res) => {
-    const token = req.headers['x-admin-unlock-token'];
-    if (typeof token !== 'string' || !verifyAdminUnlockToken(token)) {
-      res.status(403).json({ error: 'Akses khusus admin.' });
-      return;
-    }
+  app.get('/api/admin/student-checkins', requireAdminAuth, (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ checkins: studentCheckins });
   });
 
-  app.delete('/api/admin/student-checkins/:checkinId', (req, res) => {
-    const token = req.headers['x-admin-unlock-token'];
-    if (typeof token !== 'string' || !verifyAdminUnlockToken(token)) {
-      res.status(403).json({ error: 'Akses khusus admin.' });
-      return;
-    }
+  app.delete('/api/admin/student-checkins/:checkinId', requireAdminAuth, (req, res) => {
     const { checkinId } = req.params;
     studentCheckins = studentCheckins.filter((item) => item.checkinId !== checkinId);
     persistCheckins();
     res.json({ ok: true });
   });
 
-  // Kelompok 12 Quizizz Bank (13 Soal Nadia + editable custom questions, explanations & per-question settings)
+  // Kelompok 12 Quizizz Bank + Admin-only Participant Registry & Timer Settings
+
   const kelompok12QuizFile = path.join(__dirname, 'data', 'kelompok12_quiz.json');
   let kelompok12QuizDeck: NadiaQuizDeck = createDefaultNadiaQuizDeck();
   try {
@@ -455,12 +469,351 @@ async function startServer() {
     }
   };
 
-  app.get('/api/kelompok12/quiz', (_req, res) => {
+  type QuestionOutcome = 'correct' | 'wrong' | 'timeout' | 'pending';
+
+  interface QuestionResultDetail {
+    questionId: string;
+    outcome: QuestionOutcome;
+    responseTimeMs: number | null;
+    answeredAtMs: number | null;
+  }
+
+  interface StoredParticipantRecord {
+    participantId: string;
+    name: string;
+    avatarId: number;
+    questionIds: string[];
+    firstQuestionId: string;
+    answeredCount: number;
+    correctCount: number;
+    totalScore: number;
+    currentStreak: number;
+    bestStreak: number;
+    questionOutcomes: QuestionOutcome[];
+    questionResults: QuestionResultDetail[];
+    accuracy: number;
+    status: 'PLAYING' | 'FINISHED';
+    startedAtMs: number;
+    updatedAtMs: number;
+    finishedAtMs: number | null;
+    studentTokenHash: string;
+  }
+
+  const participantsFile = path.join(__dirname, 'data', 'kelompok12_participants.json');
+  let kelompok12Participants: StoredParticipantRecord[] = [];
+  try {
+    if (fs.existsSync(participantsFile)) {
+      const parsed = JSON.parse(fs.readFileSync(participantsFile, 'utf8')) as StoredParticipantRecord[];
+      if (Array.isArray(parsed)) kelompok12Participants = parsed;
+    }
+  } catch {
+    kelompok12Participants = [];
+  }
+
+  const persistParticipants = () => {
+    try {
+      fs.mkdirSync(path.dirname(participantsFile), { recursive: true });
+      fs.writeFileSync(participantsFile, JSON.stringify(kelompok12Participants, null, 2), 'utf8');
+    } catch {
+      // Non-blocking in ephemeral container filesystems
+    }
+  };
+
+  const computeAvatarId = (name: string, indexOffset: number): number => {
+    const clean = name.trim().toLowerCase();
+    let hash = indexOffset * 7;
+    for (let i = 0; i < clean.length; i += 1) {
+      hash = (hash * 31 + clean.charCodeAt(i)) >>> 0;
+    }
+    return hash % 12;
+  };
+
+  const assignOrderedQuestionsForParticipant = (deck: NadiaQuizDeck): string[] => {
+    const allIds = deck.questions.map((q) => q.id);
+    const targetCount = Math.min(deck.questionsPerStudent || allIds.length || 15, allIds.length);
+    if (targetCount <= 0) return [];
+    return allIds.slice(0, targetCount);
+  };
+
+  // Konfigurasi publik non-rahasia untuk layar masuk mahasiswi (jumlah soal & info waktu admin)
+  app.get('/api/kelompok12/public-config', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      title: kelompok12QuizDeck.title,
+      subtitle: kelompok12QuizDeck.subtitle,
+      defaultTimeSec: kelompok12QuizDeck.defaultTimeSec,
+      timerRule: kelompok12QuizDeck.timerRule,
+      questionsPerStudent: Math.min(
+        kelompok12QuizDeck.questionsPerStudent || 15,
+        kelompok12QuizDeck.questions.length
+      ),
+      totalBankQuestions: kelompok12QuizDeck.questions.length,
+    });
+  });
+
+  // Pendaftaran peserta (nama mahasiswi) -> langsung mendapat avatar Muslimah otomatis & daftar soal berurutan yang sama
+  app.post('/api/kelompok12/participants', (req, res) => {
+    const { name } = req.body ?? {};
+    if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 60) {
+      res.status(400).json({ error: 'Masukkan nama lengkap mahasiswi (2–60 karakter).' });
+      return;
+    }
+
+    const cleanName = name.trim();
+    const assignedIds = assignOrderedQuestionsForParticipant(kelompok12QuizDeck);
+    const questionMap = new Map(kelompok12QuizDeck.questions.map((q) => [q.id, q]));
+    const assignedQuestions = assignedIds
+      .map((id) => questionMap.get(id))
+      .filter((q): q is NonNullable<typeof q> => Boolean(q));
+
+    const participantId = `mhs_${crypto.randomBytes(6).toString('hex')}`;
+    const studentToken = crypto.randomBytes(24).toString('hex');
+    const studentTokenHash = crypto.createHash('sha256').update(studentToken, 'utf8').digest('hex');
+
+    // Hindari avatar kembar berurutan jika berbeda nama
+    let avatarId = computeAvatarId(cleanName, kelompok12Participants.length);
+    if (kelompok12Participants[0] && kelompok12Participants[0].avatarId === avatarId) {
+      avatarId = (avatarId + 1) % 12;
+    }
+
+    const now = Date.now();
+    const record: StoredParticipantRecord = {
+      participantId,
+      name: cleanName,
+      avatarId,
+      questionIds: assignedIds,
+      firstQuestionId: assignedIds[0] ?? '',
+      answeredCount: 0,
+      correctCount: 0,
+      totalScore: 0,
+      currentStreak: 0,
+      bestStreak: 0,
+      questionOutcomes: assignedIds.map(() => 'pending'),
+      questionResults: assignedIds.map((qid) => ({
+        questionId: qid,
+        outcome: 'pending',
+        responseTimeMs: null,
+        answeredAtMs: null,
+      })),
+      accuracy: 0,
+      status: 'PLAYING',
+      startedAtMs: now,
+      updatedAtMs: now,
+      finishedAtMs: null,
+      studentTokenHash,
+    };
+
+    kelompok12Participants = [record, ...kelompok12Participants].slice(0, 500);
+    persistParticipants();
+
+    res.json({
+      participantId,
+      studentToken,
+      name: cleanName,
+      avatarId,
+      questions: assignedQuestions,
+      timerRule: kelompok12QuizDeck.timerRule,
+      defaultTimeSec: kelompok12QuizDeck.defaultTimeSec,
+      title: kelompok12QuizDeck.title,
+      subtitle: kelompok12QuizDeck.subtitle,
+    });
+  });
+
+  // Sinkronisasi progres skor peserta (dilindungi token milik peserta sendiri)
+  app.patch('/api/kelompok12/participants/:participantId', (req, res) => {
+    const { participantId } = req.params;
+    const authHeader = req.headers.authorization;
+    const token =
+      typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+        ? authHeader.slice(7).trim()
+        : '';
+
+    const idx = kelompok12Participants.findIndex((p) => p.participantId === participantId);
+    if (idx < 0) {
+      res.status(404).json({ error: 'Data peserta tidak ditemukan.' });
+      return;
+    }
+
+    const existing = kelompok12Participants[idx];
+    const incomingHash = crypto.createHash('sha256').update(token, 'utf8').digest();
+    const storedHash = Buffer.from(existing.studentTokenHash, 'hex');
+    if (
+      !token ||
+      incomingHash.length !== storedHash.length ||
+      !crypto.timingSafeEqual(incomingHash, storedHash)
+    ) {
+      res.status(403).json({ error: 'Token sesi peserta tidak valid.' });
+      return;
+    }
+
+    const maxQuestions = existing.questionIds.length;
+    const answeredCount = Math.min(
+      maxQuestions,
+      Math.max(0, Math.round(Number(req.body?.answeredCount) || 0))
+    );
+    const correctCount = Math.min(
+      answeredCount,
+      Math.max(0, Math.round(Number(req.body?.correctCount) || 0))
+    );
+    const totalScore = Math.max(0, Math.min(100000, Math.round(Number(req.body?.totalScore) || 0)));
+    const currentStreak = Math.min(
+      maxQuestions,
+      Math.max(0, Math.round(Number(req.body?.currentStreak) || 0))
+    );
+    const bestStreak = Math.min(
+      maxQuestions,
+      Math.max(0, Math.round(Number(req.body?.bestStreak) || 0))
+    );
+    const rawOutcomes = Array.isArray(req.body?.questionOutcomes)
+      ? (req.body.questionOutcomes as unknown[])
+      : null;
+    const sanitizedOutcomes: QuestionOutcome[] = Array.from({ length: maxQuestions }, (_, pos) => {
+      const val = rawOutcomes?.[pos];
+      if (val === 'correct' || val === 'wrong' || val === 'timeout' || val === 'pending') {
+        return val;
+      }
+      return existing.questionOutcomes?.[pos] ?? 'pending';
+    });
+
+    const rawResults = Array.isArray(req.body?.questionResults)
+      ? (req.body.questionResults as Array<Record<string, unknown>>)
+      : null;
+    const nowMs = Date.now();
+    const sanitizedResults: QuestionResultDetail[] = existing.questionIds.map((qid, pos) => {
+      const outcome = sanitizedOutcomes[pos];
+      const prev = existing.questionResults?.[pos];
+      if (outcome === 'pending') {
+        return {
+          questionId: qid,
+          outcome: 'pending',
+          responseTimeMs: null,
+          answeredAtMs: null,
+        };
+      }
+      // Pertahankan catatan waktu jawaban pertama jika sudah tercatat sebelumnya agar tidak berubah
+      if (prev && prev.outcome !== 'pending' && prev.answeredAtMs !== null) {
+        return {
+          questionId: qid,
+          outcome: prev.outcome,
+          responseTimeMs: prev.responseTimeMs,
+          answeredAtMs: prev.answeredAtMs,
+        };
+      }
+      const incoming = rawResults?.[pos];
+      const rawRt = Number(incoming?.responseTimeMs);
+      const responseTimeMs =
+        Number.isFinite(rawRt) && rawRt >= 0
+          ? Math.min(3600000, Math.round(rawRt))
+          : null;
+      const rawAt = Number(incoming?.answeredAtMs);
+      const answeredAtMs =
+        Number.isFinite(rawAt) && rawAt >= existing.startedAtMs - 5000 && rawAt <= nowMs + 60000
+          ? Math.round(rawAt)
+          : nowMs;
+      return {
+        questionId: qid,
+        outcome,
+        responseTimeMs,
+        answeredAtMs,
+      };
+    });
+
+    const accuracy = answeredCount > 0 ? Math.round((correctCount / answeredCount) * 100) : 0;
+    const isFinished = Boolean(req.body?.finished);
+
+    const updated: StoredParticipantRecord = {
+      ...existing,
+      answeredCount,
+      correctCount,
+      totalScore,
+      currentStreak,
+      bestStreak,
+      questionOutcomes: sanitizedOutcomes,
+      questionResults: sanitizedResults,
+      accuracy,
+      status: isFinished ? 'FINISHED' : 'PLAYING',
+      updatedAtMs: nowMs,
+      finishedAtMs: isFinished ? existing.finishedAtMs ?? nowMs : existing.finishedAtMs,
+    };
+
+    kelompok12Participants[idx] = updated;
+    persistParticipants();
+
+    res.json({ ok: true });
+  });
+
+  // Endpoint Admin: lihat daftar nama peserta & papan skor lengkap (HANYA ADMIN)
+  app.get('/api/admin/participants', requireAdminAuth, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const safeList = kelompok12Participants.map(({ studentTokenHash: _omit, ...rest }) => {
+      const outcomes: QuestionOutcome[] = Array.isArray(rest.questionOutcomes)
+        ? rest.questionOutcomes
+        : rest.questionIds.map(() => 'pending' as QuestionOutcome);
+      const results: QuestionResultDetail[] = Array.isArray(rest.questionResults)
+        ? rest.questionResults
+        : rest.questionIds.map((qid, idx) => ({
+            questionId: qid,
+            outcome: outcomes[idx] ?? 'pending',
+            responseTimeMs: null,
+            answeredAtMs: null,
+          }));
+      return {
+        ...rest,
+        currentStreak: typeof rest.currentStreak === 'number' ? rest.currentStreak : 0,
+        bestStreak: typeof rest.bestStreak === 'number' ? rest.bestStreak : 0,
+        questionOutcomes: outcomes,
+        questionResults: results,
+      };
+    });
+    res.json({ participants: safeList });
+  });
+
+  app.delete('/api/admin/participants/:participantId', requireAdminAuth, (req, res) => {
+    const { participantId } = req.params;
+    kelompok12Participants = kelompok12Participants.filter(
+      (p) => p.participantId !== participantId
+    );
+    persistParticipants();
+    res.json({ ok: true });
+  });
+
+  app.delete('/api/admin/participants', requireAdminAuth, (_req, res) => {
+    kelompok12Participants = [];
+    persistParticipants();
+    res.json({ ok: true });
+  });
+
+  // Endpoint Admin: atur durasi waktu & jumlah soal per peserta
+  app.put('/api/admin/settings', requireAdminAuth, (req, res) => {
+    const rawTime = Number(req.body?.defaultTimeSec);
+    const rawPerStudent = Number(req.body?.questionsPerStudent);
+    const timerRule = req.body?.timerRule === 'PER_QUESTION' ? 'PER_QUESTION' : 'GLOBAL';
+
+    const nextDeck = sanitizeNadiaQuizDeck({
+      ...kelompok12QuizDeck,
+      defaultTimeSec:
+        Number.isFinite(rawTime) && rawTime >= 0 && rawTime <= 600
+          ? Math.round(rawTime)
+          : kelompok12QuizDeck.defaultTimeSec,
+      timerRule,
+      questionsPerStudent:
+        Number.isFinite(rawPerStudent) && rawPerStudent >= 1 && rawPerStudent <= 100
+          ? Math.round(rawPerStudent)
+          : kelompok12QuizDeck.questionsPerStudent,
+      updatedAtMs: Date.now(),
+    });
+
+    persistKelompok12Quiz(nextDeck);
+    res.json({ ok: true, deck: nextDeck });
+  });
+
+  // Endpoint Admin: kelola bank soal lengkap
+  app.get('/api/kelompok12/quiz', requireAdminAuth, (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ deck: kelompok12QuizDeck });
   });
 
-  app.put('/api/kelompok12/quiz', (req, res) => {
+  app.put('/api/kelompok12/quiz', requireAdminAuth, (req, res) => {
     const incoming = req.body?.deck ?? req.body;
     const sanitized = sanitizeNadiaQuizDeck(incoming);
     sanitized.updatedAtMs = Date.now();
@@ -468,7 +821,7 @@ async function startServer() {
     res.json({ ok: true, deck: sanitized });
   });
 
-  app.post('/api/kelompok12/quiz/reset', (_req, res) => {
+  app.post('/api/kelompok12/quiz/reset', requireAdminAuth, (_req, res) => {
     const resetDeck = createDefaultNadiaQuizDeck();
     persistKelompok12Quiz(resetDeck);
     res.json({ ok: true, deck: resetDeck });

@@ -42,3 +42,16 @@
     font-family: var(--font-arabic);
   }
 }
+
+@keyframes avatarFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+.animate-avatar-float {
+  animation: avatarFloat 3.6s ease-in-out infinite;
+}

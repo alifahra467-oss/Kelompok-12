@@ -2,6 +2,8 @@
   "title": "Quizizz Review Materi Ulumul Qur’an II",
   "subtitle": "Kelompok 12 · STIU Darul Hikmah",
   "defaultTimeSec": 30,
+  "timerRule": "GLOBAL",
+  "questionsPerStudent": 15,
   "questions": [
     {
       "id": "nadia_q_01",
@@ -22,14 +24,14 @@
     {
       "id": "nadia_q_02",
       "topic": "Kaidah Ushuliyah",
-      "questionText": "Kaidah al-‘ibrah bikhushush as-sabab la bi ‘umum al-lafzhi memiliki arti bahwa yang menjadi pegangan dalam menetapkan hukum adalah...",
+      "questionText": "Dalam ilmu tafsir dan Ulumul Qur’an, kaidah al-‘ibrah bikhushush as-sabab la bi ‘umum al-lafzhi memiliki arti bahwa...",
       "options": [
-        "Lafazh yang umum, bukan sebab yang khusus",
-        "Peristiwa masa lalu sebelum turunnya wahyu",
-        "Sebab yang khusus, bukan lafazh yang umum",
-        "Kemaslahatan umum dalam menghadapi peristiwa"
+        "Suatu ayat hanya berlaku bagi orang yang menjadi penyebab turunnya ayat tersebut",
+        "Makna umum pada redaksi ayat tetap berlaku bagi seluruh umat manusia meskipun sebab turunnya bersifat khusus",
+        "Sebab turunnya ayat harus diutamakan daripada makna kata-kata di dalam ayat",
+        "Ayat yang memiliki sebab khusus tidak dapat dijadikan dasar hukum di masa modern"
       ],
-      "correctIndex": 2,
+      "correctIndex": 1,
       "explanation": "",
       "explanationMode": "TOGGLE",
       "points": 100,
@@ -436,5 +438,5 @@
       "timeLimitSec": 30
     }
   ],
-  "updatedAtMs": 1796740739885
+  "updatedAtMs": 1797137122858
 }

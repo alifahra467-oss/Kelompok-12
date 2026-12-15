@@ -1,48 +1,178 @@
 import {
   createDefaultNadiaQuizDeck,
   sanitizeNadiaQuizDeck,
+  type DeckTimerRule,
   type NadiaQuizDeck,
+  type NadiaQuizQuestion,
 } from './nadiaQuizData';
 
-const LOCAL_STORAGE_KEY = 'kelompok12_nadia_quiz_deck_v1';
-
-export function readLocalQuizDeck(): NadiaQuizDeck | null {
-  try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (!raw) return null;
-    return sanitizeNadiaQuizDeck(JSON.parse(raw));
-  } catch {
-    return null;
-  }
+export interface PublicQuizConfig {
+  title: string;
+  subtitle: string;
+  defaultTimeSec: number;
+  timerRule: DeckTimerRule;
+  questionsPerStudent: number;
+  totalBankQuestions: number;
 }
 
-export function writeLocalQuizDeck(deck: NadiaQuizDeck): void {
-  try {
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(deck));
-  } catch {
-    // Non-blocking
-  }
+export interface RegisteredParticipantSession {
+  participantId: string;
+  studentToken: string;
+  name: string;
+  avatarId: number;
+  questions: NadiaQuizQuestion[];
+  timerRule: DeckTimerRule;
+  defaultTimeSec: number;
+  title: string;
+  subtitle: string;
 }
 
-export async function loadQuizDeck(): Promise<NadiaQuizDeck> {
+export type QuestionOutcome = 'correct' | 'wrong' | 'timeout' | 'pending';
+
+export interface QuestionResultDetail {
+  questionId: string;
+  outcome: QuestionOutcome;
+  responseTimeMs: number | null;
+  answeredAtMs: number | null;
+}
+
+export interface AdminParticipantRecord {
+  participantId: string;
+  name: string;
+  avatarId: number;
+  questionIds: string[];
+  firstQuestionId: string;
+  answeredCount: number;
+  correctCount: number;
+  totalScore: number;
+  currentStreak: number;
+  bestStreak: number;
+  questionOutcomes: QuestionOutcome[];
+  questionResults?: QuestionResultDetail[];
+  accuracy: number;
+  status: 'PLAYING' | 'FINISHED';
+  startedAtMs: number;
+  updatedAtMs: number;
+  finishedAtMs: number | null;
+}
+
+export async function fetchPublicQuizConfig(): Promise<PublicQuizConfig> {
+  const fallback = createDefaultNadiaQuizDeck();
   try {
-    const res = await fetch('/api/kelompok12/quiz', { cache: 'no-store' });
+    const res = await fetch('/api/kelompok12/public-config', { cache: 'no-store' });
     if (res.ok) {
-      const data = (await res.json()) as { deck?: unknown };
-      if (data.deck) {
-        const clean = sanitizeNadiaQuizDeck(data.deck);
-        writeLocalQuizDeck(clean);
-        return clean;
-      }
+      const data = (await res.json()) as Partial<PublicQuizConfig>;
+      return {
+        title: typeof data.title === 'string' && data.title ? data.title : fallback.title,
+        subtitle:
+          typeof data.subtitle === 'string' && data.subtitle ? data.subtitle : fallback.subtitle,
+        defaultTimeSec:
+          typeof data.defaultTimeSec === 'number' && Number.isFinite(data.defaultTimeSec)
+            ? data.defaultTimeSec
+            : fallback.defaultTimeSec,
+        timerRule: data.timerRule === 'PER_QUESTION' ? 'PER_QUESTION' : 'GLOBAL',
+        questionsPerStudent:
+          typeof data.questionsPerStudent === 'number' && data.questionsPerStudent > 0
+            ? data.questionsPerStudent
+            : fallback.questionsPerStudent,
+        totalBankQuestions:
+          typeof data.totalBankQuestions === 'number' && data.totalBankQuestions > 0
+            ? data.totalBankQuestions
+            : fallback.questions.length,
+      };
     }
   } catch {
-    // Fall back to local cache / default
+    // Fallback default
   }
-
-  return readLocalQuizDeck() ?? createDefaultNadiaQuizDeck();
+  return {
+    title: fallback.title,
+    subtitle: fallback.subtitle,
+    defaultTimeSec: fallback.defaultTimeSec,
+    timerRule: fallback.timerRule,
+    questionsPerStudent: fallback.questionsPerStudent,
+    totalBankQuestions: fallback.questions.length,
+  };
 }
 
-export async function saveQuizDeck(deck: NadiaQuizDeck): Promise<{
+export async function registerStudentParticipant(
+  name: string
+): Promise<RegisteredParticipantSession> {
+  const res = await fetch('/api/kelompok12/participants', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  });
+
+  const data = (await res.json()) as Partial<RegisteredParticipantSession> & { error?: string };
+  if (!res.ok || !data.participantId || !data.studentToken || !Array.isArray(data.questions)) {
+    throw new Error(data.error || 'Gagal mendaftarkan peserta kuis.');
+  }
+
+  return {
+    participantId: data.participantId,
+    studentToken: data.studentToken,
+    name: data.name || name.trim(),
+    avatarId: typeof data.avatarId === 'number' ? data.avatarId : 0,
+    questions: data.questions,
+    timerRule: data.timerRule === 'PER_QUESTION' ? 'PER_QUESTION' : 'GLOBAL',
+    defaultTimeSec: typeof data.defaultTimeSec === 'number' ? data.defaultTimeSec : 30,
+    title: data.title || 'Quizizz Review Materi Ulumul Qur’an II',
+    subtitle: data.subtitle || 'Kelompok 12 · STIU Darul Hikmah',
+  };
+}
+
+export async function syncStudentProgress(
+  participantId: string,
+  studentToken: string,
+  payload: {
+    answeredCount: number;
+    correctCount: number;
+    totalScore: number;
+    currentStreak: number;
+    bestStreak: number;
+    questionOutcomes: QuestionOutcome[];
+    questionResults: QuestionResultDetail[];
+    finished: boolean;
+  }
+): Promise<void> {
+  try {
+    await fetch(`/api/kelompok12/participants/${encodeURIComponent(participantId)}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${studentToken}`,
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    // Non-blocking sync
+  }
+}
+
+export async function loadQuizDeck(adminToken: string): Promise<NadiaQuizDeck> {
+  const res = await fetch('/api/kelompok12/quiz', {
+    cache: 'no-store',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+    },
+  });
+  if (res.status === 401 || res.status === 403) {
+    throw new Error('ADMIN_UNAUTHORIZED');
+  }
+  if (!res.ok) {
+    throw new Error('Gagal memuat bank soal.');
+  }
+  const data = (await res.json()) as { deck?: unknown };
+  if (data.deck) {
+    return sanitizeNadiaQuizDeck(data.deck);
+  }
+  return createDefaultNadiaQuizDeck();
+}
+
+export async function saveQuizDeck(
+  deck: NadiaQuizDeck,
+  adminToken: string
+): Promise<{
   deck: NadiaQuizDeck;
   savedToServer: boolean;
 }> {
@@ -50,47 +180,123 @@ export async function saveQuizDeck(deck: NadiaQuizDeck): Promise<{
     ...deck,
     updatedAtMs: Date.now(),
   });
-  writeLocalQuizDeck(payload);
 
-  try {
-    const res = await fetch('/api/kelompok12/quiz', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ deck: payload }),
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { deck?: unknown };
-      if (data.deck) {
-        const synced = sanitizeNadiaQuizDeck(data.deck);
-        writeLocalQuizDeck(synced);
-        return { deck: synced, savedToServer: true };
-      }
-      return { deck: payload, savedToServer: true };
-    }
-  } catch {
-    // Keep local save
+  const res = await fetch('/api/kelompok12/quiz', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({ deck: payload }),
+  });
+
+  if (res.status === 401 || res.status === 403) {
+    throw new Error('ADMIN_UNAUTHORIZED');
   }
-
-  return { deck: payload, savedToServer: false };
+  if (!res.ok) {
+    throw new Error('Gagal menyimpan bank soal ke server.');
+  }
+  const data = (await res.json()) as { deck?: unknown };
+  if (data.deck) {
+    return { deck: sanitizeNadiaQuizDeck(data.deck), savedToServer: true };
+  }
+  return { deck: payload, savedToServer: true };
 }
 
-export async function resetQuizDeckToDefault(): Promise<NadiaQuizDeck> {
-  const fallback = createDefaultNadiaQuizDeck();
-  writeLocalQuizDeck(fallback);
-  try {
-    const res = await fetch('/api/kelompok12/quiz/reset', {
-      method: 'POST',
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { deck?: unknown };
-      if (data.deck) {
-        const clean = sanitizeNadiaQuizDeck(data.deck);
-        writeLocalQuizDeck(clean);
-        return clean;
-      }
-    }
-  } catch {
-    // Non-blocking
+export async function resetQuizDeckToDefault(adminToken: string): Promise<NadiaQuizDeck> {
+  const res = await fetch('/api/kelompok12/quiz/reset', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+    },
+  });
+  if (res.status === 401 || res.status === 403) {
+    throw new Error('ADMIN_UNAUTHORIZED');
   }
-  return fallback;
+  if (!res.ok) {
+    throw new Error('Gagal mereset soal.');
+  }
+  const data = (await res.json()) as { deck?: unknown };
+  if (data.deck) {
+    return sanitizeNadiaQuizDeck(data.deck);
+  }
+  return createDefaultNadiaQuizDeck();
+}
+
+export async function updateAdminSettings(
+  settings: {
+    defaultTimeSec: number;
+    timerRule: DeckTimerRule;
+    questionsPerStudent: number;
+  },
+  adminToken: string
+): Promise<NadiaQuizDeck> {
+  const res = await fetch('/api/admin/settings', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify(settings),
+  });
+  if (res.status === 401 || res.status === 403) {
+    throw new Error('ADMIN_UNAUTHORIZED');
+  }
+  if (!res.ok) {
+    throw new Error('Gagal menyimpan pengaturan waktu admin.');
+  }
+  const data = (await res.json()) as { deck?: unknown };
+  return data.deck ? sanitizeNadiaQuizDeck(data.deck) : createDefaultNadiaQuizDeck();
+}
+
+export async function fetchAdminParticipants(
+  adminToken: string
+): Promise<AdminParticipantRecord[]> {
+  const res = await fetch('/api/admin/participants', {
+    cache: 'no-store',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+    },
+  });
+  if (res.status === 401 || res.status === 403) {
+    throw new Error('ADMIN_UNAUTHORIZED');
+  }
+  if (!res.ok) {
+    throw new Error('Gagal memuat daftar peserta.');
+  }
+  const data = (await res.json()) as { participants?: AdminParticipantRecord[] };
+  return Array.isArray(data.participants) ? data.participants : [];
+}
+
+export async function deleteAdminParticipant(
+  participantId: string,
+  adminToken: string
+): Promise<void> {
+  const res = await fetch(`/api/admin/participants/${encodeURIComponent(participantId)}`, {
+    method: 'DELETE',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+    },
+  });
+  if (res.status === 401 || res.status === 403) {
+    throw new Error('ADMIN_UNAUTHORIZED');
+  }
+  if (!res.ok) {
+    throw new Error('Gagal menghapus data peserta.');
+  }
+}
+
+export async function clearAdminParticipants(adminToken: string): Promise<void> {
+  const res = await fetch('/api/admin/participants', {
+    method: 'DELETE',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+    },
+  });
+  if (res.status === 401 || res.status === 403) {
+    throw new Error('ADMIN_UNAUTHORIZED');
+  }
+  if (!res.ok) {
+    throw new Error('Gagal membersihkan daftar peserta.');
+  }
 }

@@ -12,10 +12,14 @@ export interface NadiaQuizQuestion {
   timeLimitSec: number; // 0 = tanpa batas waktu
 }
 
+export type DeckTimerRule = 'GLOBAL' | 'PER_QUESTION';
+
 export interface NadiaQuizDeck {
   title: string;
   subtitle: string;
   defaultTimeSec: number; // 0 = tanpa batas waktu
+  timerRule: DeckTimerRule;
+  questionsPerStudent: number; // default 15
   questions: NadiaQuizQuestion[];
   updatedAtMs: number;
 }
@@ -65,14 +69,14 @@ export const DEFAULT_NADIA_QUESTIONS: NadiaQuizQuestion[] = [
     id: 'nadia_q_02',
     topic: 'Kaidah Ushuliyah',
     questionText:
-      'Kaidah al-‘ibrah bikhushush as-sabab la bi ‘umum al-lafzhi memiliki arti bahwa yang menjadi pegangan dalam menetapkan hukum adalah...',
+      'Dalam ilmu tafsir dan Ulumul Qur’an, kaidah al-‘ibrah bikhushush as-sabab la bi ‘umum al-lafzhi memiliki arti bahwa...',
     options: [
-      'Lafazh yang umum, bukan sebab yang khusus',
-      'Peristiwa masa lalu sebelum turunnya wahyu',
-      'Sebab yang khusus, bukan lafazh yang umum',
-      'Kemaslahatan umum dalam menghadapi peristiwa',
+      'Suatu ayat hanya berlaku bagi orang yang menjadi penyebab turunnya ayat tersebut',
+      'Makna umum pada redaksi ayat tetap berlaku bagi seluruh umat manusia meskipun sebab turunnya bersifat khusus',
+      'Sebab turunnya ayat harus diutamakan daripada makna kata-kata di dalam ayat',
+      'Ayat yang memiliki sebab khusus tidak dapat dijadikan dasar hukum di masa modern',
     ],
-    correctIndex: 2,
+    correctIndex: 1,
     explanation: '',
     explanationMode: 'TOGGLE',
     points: 100,
@@ -523,6 +527,8 @@ export function createDefaultNadiaQuizDeck(): NadiaQuizDeck {
     title: 'Quizizz Review Materi Ulumul Qur’an II',
     subtitle: 'Kelompok 12 · STIU Darul Hikmah',
     defaultTimeSec: 30,
+    timerRule: 'GLOBAL',
+    questionsPerStudent: 15,
     questions: DEFAULT_NADIA_QUESTIONS.map((q) => ({
       ...q,
       options: [...q.options],
@@ -549,6 +555,13 @@ export function sanitizeNadiaQuizDeck(raw: unknown): NadiaQuizDeck {
     Number.isFinite(rawDefaultTime) && rawDefaultTime >= 0 && rawDefaultTime <= 600
       ? Math.round(rawDefaultTime)
       : 30;
+  const timerRule: DeckTimerRule =
+    obj.timerRule === 'PER_QUESTION' ? 'PER_QUESTION' : 'GLOBAL';
+  const rawPerStudent = Number(obj.questionsPerStudent);
+  const questionsPerStudent =
+    Number.isFinite(rawPerStudent) && rawPerStudent >= 1 && rawPerStudent <= 100
+      ? Math.round(rawPerStudent)
+      : 15;
 
   const rawQuestions = Array.isArray(obj.questions) ? obj.questions : fallback.questions;
   const questions: NadiaQuizQuestion[] = [];
@@ -614,6 +627,8 @@ export function sanitizeNadiaQuizDeck(raw: unknown): NadiaQuizDeck {
     title,
     subtitle,
     defaultTimeSec,
+    timerRule,
+    questionsPerStudent,
     questions: questions.length > 0 ? questions : fallback.questions,
     updatedAtMs:
       typeof obj.updatedAtMs === 'number' && Number.isFinite(obj.updatedAtMs)

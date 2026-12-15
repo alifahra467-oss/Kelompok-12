@@ -1,5 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import { ShieldCheck } from 'lucide-react';
 import { MidnightWatermark } from '../components/MidnightWatermark';
 
 interface GroupMember {
@@ -22,6 +23,17 @@ export const HomePage: React.FC = () => {
       }}
     >
       <MidnightWatermark opacityClass="opacity-[0.12]" />
+
+      {/* Akses Khusus Admin di pojok kanan atas sampul */}
+      <div className="absolute top-4 right-4 sm:top-6 sm:right-6 z-20">
+        <Link
+          to="/admin"
+          className="min-h-[38px] px-3.5 py-2 rounded-xl border border-[#7cc4ff]/25 bg-[#041524]/65 backdrop-blur-md text-xs font-semibold text-[#9ad2ff] hover:text-white hover:border-[#f3cf73]/60 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+        >
+          <ShieldCheck className="w-3.5 h-3.5 text-[#f3cf73]" />
+          <span>Akses Admin</span>
+        </Link>
+      </div>
 
       {/* Konten Utama */}
       <div className="relative z-[3] w-full max-w-[880px] mx-auto flex flex-col items-center gap-5">
