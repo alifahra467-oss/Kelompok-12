@@ -25,7 +25,12 @@ import {
 } from 'lucide-react';
 import { ArabicText } from '../components/ArabicText';
 import { MidnightWatermark } from '../components/MidnightWatermark';
-import { MuslimahAvatar, computeMuslimahAvatarId } from '../components/MuslimahAvatar';
+import { computeMuslimahAvatarId, MuslimahAvatar } from '../components/MuslimahAvatar';
+import {
+  APP_DATA_CHANGED_EVENT,
+  APP_DATA_STORAGE_KEY,
+  getAppData,
+} from '../lib/appDataStore';
 import { setAutoReloadBlocked } from '../lib/appVersion';
 import type { DeckTimerRule, NadiaQuizQuestion } from '../lib/nadiaQuizData';
 import {
@@ -219,6 +224,68 @@ export const QuizPlayPage: React.FC = () => {
   useEffect(() => {
     let active = true;
 
+    const applySyncedDeckToActiveSession = (synced: {
+      questions: NadiaQuizQuestion[];
+      timerRule: DeckTimerRule;
+      defaultTimeSec: number;
+      title: string;
+      subtitle: string;
+      deckUpdatedAtMs: number;
+    }) => {
+      const prevSession = sessionRef.current;
+      if (!prevSession) return;
+      const prevQuestionById = new Map(prevSession.questions.map((q) => [q.id, q]));
+
+      sessionDeckUpdatedAtRef.current = synced.deckUpdatedAtMs;
+      lastWarningKeyRef.current = '';
+
+      const nextSession: RegisteredParticipantSession = {
+        ...prevSession,
+        questions: synced.questions,
+        timerRule: synced.timerRule,
+        defaultTimeSec: Number(synced.defaultTimeSec),
+        title: synced.title,
+        subtitle: synced.subtitle,
+        deckUpdatedAtMs: synced.deckUpdatedAtMs,
+      };
+      sessionRef.current = nextSession;
+      setSession(nextSession);
+      setCurrentIdx((idx) => Math.max(0, Math.min(idx, synced.questions.length - 1)));
+      setRemainingByQid((prev) => {
+        const next = { ...prev };
+        synced.questions.forEach((q) => {
+          if (answersRef.current[q.id]) return;
+
+          const prevQ = prevQuestionById.get(q.id);
+          const oldLimit = prevQ
+            ? prevSession.timerRule === 'PER_QUESTION'
+              ? prevQ.timeLimitSec
+              : prevSession.defaultTimeSec
+            : null;
+          const newLimit =
+            synced.timerRule === 'PER_QUESTION' ? q.timeLimitSec : Number(synced.defaultTimeSec);
+
+          if (prev[q.id] === undefined || oldLimit === null) {
+            next[q.id] = newLimit;
+          } else if (oldLimit !== newLimit) {
+            if (newLimit === 0) {
+              next[q.id] = 0;
+            } else if (oldLimit === 0) {
+              next[q.id] = newLimit;
+            } else {
+              const elapsedSec = Math.max(0, oldLimit - prev[q.id]);
+              next[q.id] = Math.max(0, newLimit - elapsedSec);
+            }
+          }
+        });
+        return next;
+      });
+      setSyncNotice('Pengaturan waktu, soal, atau penjelasan terbaru dari Admin telah diterapkan.');
+      window.setTimeout(() => {
+        if (active) setSyncNotice(null);
+      }, 4000);
+    };
+
     const checkDeckUpdates = async () => {
       const fresh = await fetchPublicQuizConfig();
       if (!active) return;
@@ -232,64 +299,29 @@ export const QuizPlayPage: React.FC = () => {
         fresh.deckUpdatedAtMs > 0 &&
         fresh.deckUpdatedAtMs !== sessionDeckUpdatedAtRef.current
       ) {
+        const localData = getAppData();
+        if (localData.locallyModified && localData.updatedAtMs >= fresh.deckUpdatedAtMs) {
+          const targetTotal = Math.max(
+            1,
+            Math.min(localData.questions.length, Number(localData.totalQuestions) || 1)
+          );
+          applySyncedDeckToActiveSession({
+            questions: localData.questions.slice(0, targetTotal),
+            timerRule: localData.timerRule,
+            defaultTimeSec: Number(localData.timePerQuestion),
+            title: localData.title,
+            subtitle: localData.subtitle,
+            deckUpdatedAtMs: localData.updatedAtMs,
+          });
+          return;
+        }
+
         const synced = await syncSessionDeck(
           currentSession.participantId,
           currentSession.studentToken
         );
         if (!active || !synced) return;
-
-        const prevSession = sessionRef.current ?? currentSession;
-        const prevQuestionById = new Map(prevSession.questions.map((q) => [q.id, q]));
-
-        sessionDeckUpdatedAtRef.current = synced.deckUpdatedAtMs;
-        lastWarningKeyRef.current = '';
-
-        const nextSession: RegisteredParticipantSession = {
-          ...prevSession,
-          questions: synced.questions,
-          timerRule: synced.timerRule,
-          defaultTimeSec: synced.defaultTimeSec,
-          title: synced.title,
-          subtitle: synced.subtitle,
-          deckUpdatedAtMs: synced.deckUpdatedAtMs,
-        };
-        sessionRef.current = nextSession;
-        setSession(nextSession);
-        setCurrentIdx((idx) => Math.max(0, Math.min(idx, synced.questions.length - 1)));
-        setRemainingByQid((prev) => {
-          const next = { ...prev };
-          synced.questions.forEach((q) => {
-            // Soal yang sudah dijawab atau sudah terkunci sebelumnya tetap mempertahankan statusnya
-            if (answersRef.current[q.id]) return;
-
-            const prevQ = prevQuestionById.get(q.id);
-            const oldLimit = prevQ
-              ? prevSession.timerRule === 'PER_QUESTION'
-                ? prevQ.timeLimitSec
-                : prevSession.defaultTimeSec
-              : null;
-            const newLimit =
-              synced.timerRule === 'PER_QUESTION' ? q.timeLimitSec : synced.defaultTimeSec;
-
-            if (prev[q.id] === undefined || oldLimit === null) {
-              next[q.id] = newLimit;
-            } else if (oldLimit !== newLimit) {
-              if (newLimit === 0) {
-                next[q.id] = 0;
-              } else if (oldLimit === 0) {
-                next[q.id] = newLimit;
-              } else {
-                const elapsedSec = Math.max(0, oldLimit - prev[q.id]);
-                next[q.id] = Math.max(0, newLimit - elapsedSec);
-              }
-            }
-          });
-          return next;
-        });
-        setSyncNotice('Pengaturan waktu, soal, atau penjelasan terbaru dari Admin telah diterapkan.');
-        window.setTimeout(() => {
-          if (active) setSyncNotice(null);
-        }, 4000);
+        applySyncedDeckToActiveSession(synced);
       }
     };
 
@@ -303,14 +335,26 @@ export const QuizPlayPage: React.FC = () => {
       }
     };
 
+    const handleStorageOrAppDataChange = (event?: StorageEvent) => {
+      if (event && event.key && event.key !== APP_DATA_STORAGE_KEY) return;
+      void checkDeckUpdates();
+    };
+
     window.addEventListener('focus', handleWake);
     document.addEventListener('visibilitychange', handleWake);
+    window.addEventListener('storage', handleStorageOrAppDataChange);
+    window.addEventListener(APP_DATA_CHANGED_EVENT, handleStorageOrAppDataChange as EventListener);
 
     return () => {
       active = false;
       window.clearInterval(intervalId);
       window.removeEventListener('focus', handleWake);
       document.removeEventListener('visibilitychange', handleWake);
+      window.removeEventListener('storage', handleStorageOrAppDataChange);
+      window.removeEventListener(
+        APP_DATA_CHANGED_EVENT,
+        handleStorageOrAppDataChange as EventListener
+      );
     };
   }, [phase, session?.participantId]);
 
@@ -464,8 +508,8 @@ export const QuizPlayPage: React.FC = () => {
     }
   };
 
-  const handleRegisterAndStart = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleRegisterAndStart = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     setEntryError(null);
     const cleanName = nameInput.trim();
     if (cleanName.length < 2) {
@@ -476,7 +520,33 @@ export const QuizPlayPage: React.FC = () => {
     primeQuizAudio();
     setStartingQuiz(true);
     try {
-      const newSession = await registerStudentParticipant(cleanName);
+      let newSession: RegisteredParticipantSession;
+      try {
+        newSession = await registerStudentParticipant(cleanName);
+      } catch (serverErr) {
+        // Jika server sementara tidak terjangkau, gunakan APP_DATA terbaru di browser agar kuis tetap berjalan
+        const localData = getAppData();
+        if (localData.questions.length === 0) {
+          throw serverErr;
+        }
+        const total = Math.max(
+          1,
+          Math.min(localData.questions.length, Number(localData.totalQuestions) || 1)
+        );
+        newSession = {
+          participantId: `local_${Date.now()}`,
+          studentToken: 'local',
+          name: cleanName,
+          avatarId: computeMuslimahAvatarId(cleanName),
+          questions: localData.questions.slice(0, total),
+          timerRule: localData.timerRule,
+          defaultTimeSec: Number(localData.timePerQuestion),
+          title: localData.title,
+          subtitle: localData.subtitle,
+          deckUpdatedAtMs: localData.updatedAtMs || Date.now(),
+        };
+      }
+
       lastWarningKeyRef.current = '';
       elapsedMsByQidRef.current = {};
       activeVisitRef.current = null;
@@ -484,7 +554,9 @@ export const QuizPlayPage: React.FC = () => {
       const initialRemaining: Record<string, number> = {};
       newSession.questions.forEach((q) => {
         initialRemaining[q.id] =
-          newSession.timerRule === 'PER_QUESTION' ? q.timeLimitSec : newSession.defaultTimeSec;
+          newSession.timerRule === 'PER_QUESTION'
+            ? Number(q.timeLimitSec)
+            : Number(newSession.defaultTimeSec);
       });
       setSession(newSession);
       setAnswers({});
@@ -784,9 +856,13 @@ export const QuizPlayPage: React.FC = () => {
                   </div>
 
                   <button
-                    type="submit"
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      void handleRegisterAndStart();
+                    }}
                     disabled={startingQuiz}
-                    className="w-full min-h-[52px] px-6 py-3.5 rounded-[14px] font-extrabold text-[15.5px] text-[#041524] flex items-center justify-center gap-2 shadow-[0_12px_28px_rgba(229,185,76,0.28)] hover:brightness-105 transition-all disabled:opacity-55"
+                    className="w-full min-h-[52px] px-6 py-3.5 rounded-[14px] font-extrabold text-[15.5px] text-[#041524] flex items-center justify-center gap-2 shadow-[0_12px_28px_rgba(229,185,76,0.28)] hover:brightness-105 transition-all disabled:opacity-55 cursor-pointer"
                     style={{
                       background: 'linear-gradient(135deg, #f3cf73 0%, #e5b94c 100%)',
                     }}

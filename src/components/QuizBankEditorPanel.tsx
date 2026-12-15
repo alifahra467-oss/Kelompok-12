@@ -15,6 +15,11 @@ import {
   X,
 } from 'lucide-react';
 import { useAdminAuth } from '../context/AdminAuthContext';
+import {
+  deckToAppData,
+  getAppData,
+  setAppData,
+} from '../lib/appDataStore';
 import { setAutoReloadBlocked } from '../lib/appVersion';
 import {
   DEFAULT_NADIA_QUESTIONS,
@@ -32,10 +37,13 @@ import {
   saveQuizDeck,
   saveStoredQuizQuestions,
 } from '../lib/quizStorage';
+import { ExportAppDataCard } from './ExportAppDataCard';
+import { FloatingToast } from './FloatingToast';
 
 interface QuizBankEditorPanelProps {
   onDeckSaved?: (deck: NadiaQuizDeck) => void;
   externalDeckSyncTick?: number;
+  showExportCard?: boolean;
 }
 
 interface QuestionFormState {
@@ -73,8 +81,9 @@ function createEmptyFormState(defaultTimeSec = 30): QuestionFormState {
 export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
   onDeckSaved,
   externalDeckSyncTick = 0,
+  showExportCard = true,
 }) => {
-  const { adminToken, logoutAdmin } = useAdminAuth();
+  const { adminToken, getFreshAdminToken, logoutAdmin } = useAdminAuth();
   const formSectionRef = useRef<HTMLFormElement | null>(null);
 
   const [deck, setDeck] = useState<NadiaQuizDeck | null>(null);
@@ -88,15 +97,22 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
 
   // State Form Tambah & Edit Soal (Indeks null = Tambah Baru, angka >= 0 = Edit Soal pada indeks tsb)
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
-  const [formState, setFormState] = useState<QuestionFormState>(() =>
-    createEmptyFormState(30)
+  const [formState, setFormState] = useState<QuestionFormState>(() => {
+    const initial = getAppData();
+    return createEmptyFormState(initial.timePerQuestion);
+  });
+  const [formTimeInput, setFormTimeInput] = useState<string>(() =>
+    String(getAppData().timePerQuestion)
   );
-  const [formTimeInput, setFormTimeInput] = useState<string>('30');
 
-  // Pengaturan Header Bank Soal
+  // Pengaturan Header Bank Soal (otomatis terisi dari APP_DATA awal)
   const [headerDirty, setHeaderDirty] = useState(false);
-  const [globalTimeInput, setGlobalTimeInput] = useState<string>('30');
-  const [questionsCountInput, setQuestionsCountInput] = useState<string>('15');
+  const [globalTimeInput, setGlobalTimeInput] = useState<string>(() =>
+    String(getAppData().timePerQuestion)
+  );
+  const [questionsCountInput, setQuestionsCountInput] = useState<string>(() =>
+    String(getAppData().totalQuestions)
+  );
 
   const isFormDirty =
     editingIndex !== null ||
@@ -176,10 +192,20 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
     };
   }, [adminToken, deck, saving, headerDirty]);
 
+  const toastTimerRef = useRef<number | null>(null);
+
   const showFeedback = (msg: string) => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     setNotice(msg);
     setErrorMsg(null);
-    window.setTimeout(() => setNotice(null), 4500);
+    toastTimerRef.current = window.setTimeout(() => setNotice(null), 4500);
+  };
+
+  const showError = (msg: string) => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    setErrorMsg(msg);
+    setNotice(null);
+    toastTimerRef.current = window.setTimeout(() => setErrorMsg(null), 5500);
   };
 
   const resetFormToCreateMode = (defaultSec: number) => {
@@ -192,24 +218,54 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
     nextDeck: NadiaQuizDeck,
     successMessage: string
   ): Promise<boolean> => {
-    if (!adminToken) return false;
+    const token = (await getFreshAdminToken()) ?? adminToken;
+    if (!token) {
+      showError('Sesi Google Admin tidak ditemukan. Silakan masuk ulang.');
+      return false;
+    }
+
     setSaving(true);
     setErrorMsg(null);
+    // Langsung perbarui state lokal & window.APP_DATA agar UI langsung merespons
+    setDeck(nextDeck);
+    setAppData(deckToAppData(nextDeck, true), { locallyModified: true });
     saveStoredQuizQuestions(nextDeck.questions);
 
     try {
-      const res = await saveQuizDeck(nextDeck, adminToken);
+      const res = await saveQuizDeck(nextDeck, token);
       syncLocalControls(res.deck);
       setHeaderDirty(false);
       onDeckSaved?.(res.deck);
-      showFeedback(successMessage);
+      showFeedback(`Berhasil disimpan! ${successMessage}`);
       return true;
     } catch (err) {
       if (err instanceof Error && err.message === 'ADMIN_UNAUTHORIZED') {
-        logoutAdmin();
-        return false;
+        const refreshed = await getFreshAdminToken(true);
+        if (refreshed && refreshed !== token) {
+          try {
+            const retried = await saveQuizDeck(nextDeck, refreshed);
+            syncLocalControls(retried.deck);
+            setHeaderDirty(false);
+            onDeckSaved?.(retried.deck);
+            showFeedback(`Berhasil disimpan! ${successMessage}`);
+            return true;
+          } catch (retryErr) {
+            if (retryErr instanceof Error && retryErr.message === 'ADMIN_UNAUTHORIZED') {
+              logoutAdmin();
+              return false;
+            }
+          }
+        } else {
+          logoutAdmin();
+          return false;
+        }
       }
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan perubahan soal.');
+      onDeckSaved?.(nextDeck);
+      showError(
+        err instanceof Error
+          ? err.message
+          : 'Tersimpan di browser ini, tetapi gagal menyinkronkan ke server.'
+      );
       return false;
     } finally {
       setSaving(false);
@@ -218,12 +274,28 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
 
   const handleSaveHeaderSettings = async () => {
     if (!deck) return;
-    const clampedCount = Math.max(
-      1,
-      Math.min(deck.questions.length, deck.questionsPerStudent)
-    );
+
+    const parsedCount = Number(questionsCountInput);
+    const clampedCount =
+      questionsCountInput.trim() !== '' && Number.isFinite(parsedCount) && parsedCount >= 1
+        ? Math.max(1, Math.min(deck.questions.length, Math.round(parsedCount)))
+        : Math.max(1, Math.min(deck.questions.length, deck.questionsPerStudent));
+
+    const parsedGlobalSec = Number(globalTimeInput);
+    const clampedGlobalSec =
+      globalTimeInput.trim() !== '' &&
+      Number.isFinite(parsedGlobalSec) &&
+      parsedGlobalSec >= 0 &&
+      parsedGlobalSec <= 600
+        ? Math.round(parsedGlobalSec)
+        : deck.defaultTimeSec;
+
+    setQuestionsCountInput(String(clampedCount));
+    setGlobalTimeInput(String(clampedGlobalSec));
+
     const nextDeck: NadiaQuizDeck = {
       ...deck,
+      defaultTimeSec: clampedGlobalSec,
       questionsPerStudent: clampedCount,
     };
     const timerLabel =
@@ -235,12 +307,11 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
 
     await persistDeckChanges(
       nextDeck,
-      `Pengaturan diterapkan ke mahasiswi: ${clampedCount} soal aktif (maks ${nextDeck.questions.length} soal), waktu ${timerLabel}.`
+      `Pengaturan diterapkan: ${clampedCount} soal aktif (maks ${nextDeck.questions.length} soal), waktu ${timerLabel}.`
     );
   };
 
-  const handleSubmitQuestionForm = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmitQuestionForm = async () => {
     if (!deck) return;
 
     const cleanQuestion = formState.questionText.trim();
@@ -250,16 +321,24 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
     const cleanD = formState.optionD.trim();
 
     if (!cleanQuestion) {
-      setErrorMsg('Isi teks pertanyaan terlebih dahulu sebelum menyimpan soal.');
+      showError('Isi teks pertanyaan terlebih dahulu sebelum menyimpan soal.');
       return;
     }
     if (!cleanA || !cleanB || !cleanC || !cleanD) {
-      setErrorMsg('Lengkapi keempat pilihan jawaban (A, B, C, dan D).');
+      showError('Lengkapi keempat pilihan jawaban (A, B, C, dan D).');
       return;
     }
 
+    const parsedTimeSec = Number(formTimeInput);
+    const safeTimeSec =
+      formTimeInput.trim() !== '' &&
+      Number.isFinite(parsedTimeSec) &&
+      parsedTimeSec >= 0 &&
+      parsedTimeSec <= 600
+        ? Math.round(parsedTimeSec)
+        : Math.max(0, Math.min(600, Math.round(formState.timeLimitSec) || 0));
+
     const safeCorrectIndex = Math.max(0, Math.min(3, formState.correctIndex));
-    const safeTimeSec = Math.max(0, Math.min(600, Math.round(formState.timeLimitSec) || 0));
     const safePoints = Math.max(10, Math.min(1000, Math.round(formState.points) || 100));
 
     const existingQuestion =
@@ -402,31 +481,58 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
   };
 
   const handleConfirmReset = async () => {
-    if (!adminToken) return;
+    const token = (await getFreshAdminToken()) ?? adminToken;
+    if (!token) return;
     setConfirmResetOpen(false);
     setSaving(true);
     setErrorMsg(null);
     try {
       resetStoredQuizQuestions();
-      const restored = await resetQuizDeckToDefault(adminToken);
+      const restored = await resetQuizDeckToDefault(token);
       syncLocalControls(restored);
       setHeaderDirty(false);
       resetFormToCreateMode(restored.defaultTimeSec);
       setPendingDeleteIndex(null);
       onDeckSaved?.(restored);
       showFeedback(
-        `Bank soal berhasil direset ke ${restored.questions.length} soal bawaan Ulumul Qur’an II.`
+        `Berhasil disimpan! Bank soal direset ke ${restored.questions.length} soal bawaan Ulumul Qur’an II.`
       );
     } catch (err) {
       if (err instanceof Error && err.message === 'ADMIN_UNAUTHORIZED') {
         logoutAdmin();
         return;
       }
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal mereset soal bawaan.');
+      showError(err instanceof Error ? err.message : 'Gagal mereset soal bawaan.');
     } finally {
       setSaving(false);
     }
   };
+
+  // Event delegation tingkat dokumen agar tombol Simpan Pengaturan & Simpan Soal selalu merespons
+  const saveHeaderHandlerRef = useRef<() => Promise<void>>(handleSaveHeaderSettings);
+  saveHeaderHandlerRef.current = handleSaveHeaderSettings;
+  const saveQuestionHandlerRef = useRef<() => Promise<void>>(handleSubmitQuestionForm);
+  saveQuestionHandlerRef.current = handleSubmitQuestionForm;
+
+  useEffect(() => {
+    const handleDelegatedClick = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      const actionButton = target?.closest<HTMLButtonElement>('[data-editor-action]');
+      if (!actionButton || actionButton.disabled) return;
+
+      const action = actionButton.getAttribute('data-editor-action');
+      if (action === 'save-header') {
+        event.preventDefault();
+        void saveHeaderHandlerRef.current();
+      } else if (action === 'save-question') {
+        event.preventDefault();
+        void saveQuestionHandlerRef.current();
+      }
+    };
+
+    document.addEventListener('click', handleDelegatedClick);
+    return () => document.removeEventListener('click', handleDelegatedClick);
+  }, []);
 
   if (loading || !deck) {
     return (
@@ -454,17 +560,21 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
     });
 
   return (
-    <div className="space-y-6">
+    <div className="relative z-10 space-y-6">
       {notice && (
-        <div className="rounded-xl border border-emerald-400/50 bg-emerald-500/18 px-4 py-3 text-xs sm:text-sm font-semibold text-emerald-200 text-left">
-          {notice}
-        </div>
+        <FloatingToast
+          type="success"
+          message={notice}
+          onClose={() => setNotice(null)}
+        />
       )}
 
       {errorMsg && (
-        <div className="rounded-xl border border-rose-400/50 bg-rose-500/18 px-4 py-3 text-xs sm:text-sm font-semibold text-rose-200 text-left">
-          {errorMsg}
-        </div>
+        <FloatingToast
+          type="error"
+          message={errorMsg}
+          onClose={() => setErrorMsg(null)}
+        />
       )}
 
       {/* =================================================================== */}
@@ -497,15 +607,21 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
 
             <button
               type="button"
-              onClick={() => void handleSaveHeaderSettings()}
-              disabled={saving || !headerDirty}
-              className="min-h-[40px] px-4 py-2 rounded-xl font-extrabold text-xs sm:text-sm text-[#041524] inline-flex items-center gap-1.5 hover:brightness-105 transition-all disabled:opacity-45 whitespace-nowrap shrink-0"
+              data-editor-action="save-header"
+              disabled={saving}
+              className="min-h-[40px] px-4 py-2 rounded-xl font-extrabold text-xs sm:text-sm text-[#041524] inline-flex items-center gap-1.5 hover:brightness-105 transition-all disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
               style={{
                 background: 'linear-gradient(135deg, #f3cf73 0%, #e5b94c 100%)',
               }}
             >
               <Save className="w-4 h-4" />
-              <span>{headerDirty ? 'Simpan Pengaturan Kuis*' : 'Pengaturan Tersimpan'}</span>
+              <span>
+                {saving
+                  ? 'Menyimpan...'
+                  : headerDirty
+                  ? 'Simpan Pengaturan*'
+                  : 'Simpan Pengaturan'}
+              </span>
             </button>
           </div>
         </div>
@@ -646,7 +762,7 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
       {/* =================================================================== */}
       <form
         ref={formSectionRef}
-        onSubmit={(e) => void handleSubmitQuestionForm(e)}
+        onSubmit={(e) => e.preventDefault()}
         className="rounded-[22px] border border-[#e5b94c]/35 p-5 sm:p-7 space-y-5 backdrop-blur-[12px] text-left shadow-[0_18px_42px_rgba(0,0,0,0.3)]"
         style={{ backgroundColor: 'rgba(11, 45, 74, 0.8)' }}
       >
@@ -891,9 +1007,10 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
           </div>
 
           <button
-            type="submit"
+            type="button"
+            data-editor-action="save-question"
             disabled={saving}
-            className="min-h-[46px] px-6 py-2.5 rounded-xl font-extrabold text-sm text-[#041524] inline-flex items-center gap-2 hover:brightness-105 transition-all disabled:opacity-55"
+            className="min-h-[46px] px-6 py-2.5 rounded-xl font-extrabold text-sm text-[#041524] inline-flex items-center gap-2 hover:brightness-105 transition-all disabled:opacity-55 cursor-pointer"
             style={{
               background: 'linear-gradient(135deg, #f3cf73 0%, #e5b94c 100%)',
             }}
@@ -1116,6 +1233,13 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
           )}
         </div>
       </section>
+
+      {showExportCard && (
+        <ExportAppDataCard
+          snapshot={deckToAppData(deck)}
+          onCopied={(msg) => showFeedback(msg)}
+        />
+      )}
 
       {confirmResetOpen && (
         <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">

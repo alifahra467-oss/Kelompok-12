@@ -25,10 +25,17 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AdminAuthGate } from '../components/AdminAuthGate';
+import { ExportAppDataCard } from '../components/ExportAppDataCard';
+import { FloatingToast } from '../components/FloatingToast';
 import { MidnightWatermark } from '../components/MidnightWatermark';
 import { MuslimahAvatar } from '../components/MuslimahAvatar';
 import { QuizBankEditorPanel } from '../components/QuizBankEditorPanel';
 import { useAdminAuth } from '../context/AdminAuthContext';
+import {
+  deckToAppData,
+  getAppData,
+  setAppData,
+} from '../lib/appDataStore';
 import { setAutoReloadBlocked } from '../lib/appVersion';
 import type { DeckTimerRule, NadiaQuizDeck } from '../lib/nadiaQuizData';
 import {
@@ -147,7 +154,8 @@ function resolveParticipantQuestionResult(
 }
 
 const AdminDashboardContent: React.FC = () => {
-  const { adminToken, adminEmail, logoutAdmin } = useAdminAuth();
+  const { adminToken, adminEmail, getFreshAdminToken, logoutAdmin } = useAdminAuth();
+  const initialAppData = getAppData();
 
   const [activeTab, setActiveTab] = useState<AdminTab>('SCOREBOARD');
   const [participants, setParticipants] = useState<AdminParticipantRecord[]>([]);
@@ -162,13 +170,22 @@ const AdminDashboardContent: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [selectedQuestionFilter, setSelectedQuestionFilter] = useState<string>('ALL');
 
-  // State pengaturan waktu admin
-  const [timerRule, setTimerRule] = useState<DeckTimerRule>('GLOBAL');
-  const [defaultTimeSec, setDefaultTimeSec] = useState<number>(30);
-  const [customSecInput, setCustomSecInput] = useState<string>('30');
-  const [questionsPerStudent, setQuestionsPerStudent] = useState<number>(15);
-  const [questionsCountInput, setQuestionsCountInput] = useState<string>('15');
+  // State pengaturan waktu admin (otomatis terisi dari APP_DATA)
+  const [timerRule, setTimerRule] = useState<DeckTimerRule>(() => initialAppData.timerRule);
+  const [defaultTimeSec, setDefaultTimeSec] = useState<number>(() => initialAppData.timePerQuestion);
+  const [customSecInput, setCustomSecInput] = useState<string>(() =>
+    String(initialAppData.timePerQuestion)
+  );
+  const [questionsPerStudent, setQuestionsPerStudent] = useState<number>(
+    () => initialAppData.totalQuestions
+  );
+  const [questionsCountInput, setQuestionsCountInput] = useState<string>(() =>
+    String(initialAppData.totalQuestions)
+  );
   const [settingsDirty, setSettingsDirty] = useState(false);
+  const settingsDirtyRef = useRef(false);
+  settingsDirtyRef.current = settingsDirty;
+
   const [savingSettings, setSavingSettings] = useState(false);
   const [editorSyncTick, setEditorSyncTick] = useState(0);
 
@@ -177,21 +194,31 @@ const AdminDashboardContent: React.FC = () => {
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const toastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setAutoReloadBlocked(settingsDirty);
     return () => setAutoReloadBlocked(false);
   }, [settingsDirty]);
 
-  const showNotice = (msg: string) => {
+  const showNotice = useCallback((msg: string) => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     setNotice(msg);
     setErrorMsg(null);
-    window.setTimeout(() => setNotice(null), 3500);
-  };
+    toastTimerRef.current = window.setTimeout(() => setNotice(null), 4000);
+  }, []);
+
+  const showError = useCallback((msg: string) => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    setErrorMsg(msg);
+    setNotice(null);
+    toastTimerRef.current = window.setTimeout(() => setErrorMsg(null), 5500);
+  }, []);
 
   const loadAllData = useCallback(
     async (silent = false) => {
-      if (!adminToken) return;
+      const token = (await getFreshAdminToken()) ?? adminToken;
+      if (!token) return;
       if (silent) {
         setRefreshing(true);
       } else {
@@ -200,13 +227,13 @@ const AdminDashboardContent: React.FC = () => {
       setErrorMsg(null);
       try {
         const [snapshot, loadedDeck] = await Promise.all([
-          fetchAdminParticipantsSnapshot(adminToken),
-          loadQuizDeck(adminToken),
+          fetchAdminParticipantsSnapshot(token),
+          loadQuizDeck(token),
         ]);
         setParticipants(snapshot.participants);
         setDeck(loadedDeck);
         deckUpdatedAtRef.current = loadedDeck.updatedAtMs;
-        if (!silent || !settingsDirty) {
+        if (!settingsDirtyRef.current) {
           setTimerRule(loadedDeck.timerRule);
           setDefaultTimeSec(loadedDeck.defaultTimeSec);
           setCustomSecInput(String(loadedDeck.defaultTimeSec));
@@ -216,18 +243,34 @@ const AdminDashboardContent: React.FC = () => {
         }
       } catch (err) {
         if (err instanceof Error && err.message === 'ADMIN_UNAUTHORIZED') {
+          const refreshed = await getFreshAdminToken(true);
+          if (refreshed && refreshed !== token) {
+            try {
+              const [snapshot, loadedDeck] = await Promise.all([
+                fetchAdminParticipantsSnapshot(refreshed),
+                loadQuizDeck(refreshed),
+              ]);
+              setParticipants(snapshot.participants);
+              setDeck(loadedDeck);
+              deckUpdatedAtRef.current = loadedDeck.updatedAtMs;
+              return;
+            } catch {
+              logoutAdmin();
+              return;
+            }
+          }
           logoutAdmin();
           return;
         }
         if (!silent) {
-          setErrorMsg(err instanceof Error ? err.message : 'Gagal memuat data admin.');
+          showError(err instanceof Error ? err.message : 'Gagal memuat data admin.');
         }
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [adminToken, logoutAdmin, settingsDirty]
+    [adminToken, getFreshAdminToken, logoutAdmin, showError]
   );
 
   useEffect(() => {
@@ -458,19 +501,64 @@ const AdminDashboardContent: React.FC = () => {
     showNotice('Rekap papan skor CSV berhasil diunduh.');
   };
 
-  const handleSaveSettings = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!adminToken) return;
+  const handleSaveSettings = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const token = (await getFreshAdminToken()) ?? adminToken;
+    if (!token) {
+      showError('Sesi Google Admin tidak aktif. Silakan masuk ulang.');
+      return;
+    }
+
+    const maxQuestions = Math.max(1, deck?.questions.length ?? getAppData().questions.length);
+    const parsedTime = Number(customSecInput);
+    const resolvedTimeSec =
+      customSecInput.trim() !== '' && Number.isFinite(parsedTime) && parsedTime >= 0 && parsedTime <= 600
+        ? Math.round(parsedTime)
+        : Math.max(0, Math.min(600, Math.round(defaultTimeSec) || 0));
+
+    const parsedCount = Number(questionsCountInput);
+    const resolvedCount =
+      questionsCountInput.trim() !== '' && Number.isFinite(parsedCount) && parsedCount >= 1
+        ? Math.max(1, Math.min(maxQuestions, Math.round(parsedCount)))
+        : Math.max(1, Math.min(maxQuestions, Math.round(questionsPerStudent) || 1));
+
+    setDefaultTimeSec(resolvedTimeSec);
+    setCustomSecInput(String(resolvedTimeSec));
+    setQuestionsPerStudent(resolvedCount);
+    setQuestionsCountInput(String(resolvedCount));
+
+    // Perbarui langsung APP_DATA lokal & deck state agar langsung terasa responsif
+    setAppData(
+      {
+        timePerQuestion: resolvedTimeSec,
+        timerRule,
+        totalQuestions: resolvedCount,
+        updatedAtMs: Date.now(),
+      },
+      { locallyModified: true }
+    );
+    setDeck((prev) =>
+      prev
+        ? {
+            ...prev,
+            defaultTimeSec: resolvedTimeSec,
+            timerRule,
+            questionsPerStudent: resolvedCount,
+            updatedAtMs: Date.now(),
+          }
+        : prev
+    );
+
     setSavingSettings(true);
     setErrorMsg(null);
     try {
       const updated = await updateAdminSettings(
         {
-          defaultTimeSec,
+          defaultTimeSec: resolvedTimeSec,
           timerRule,
-          questionsPerStudent,
+          questionsPerStudent: resolvedCount,
         },
-        adminToken
+        token
       );
       setDeck(updated);
       deckUpdatedAtRef.current = updated.updatedAtMs;
@@ -483,26 +571,70 @@ const AdminDashboardContent: React.FC = () => {
       setEditorSyncTick((t) => t + 1);
       showNotice(
         updated.timerRule === 'PER_QUESTION'
-          ? `Pengaturan tersimpan: menggunakan durasi tiap soal (${updated.questionsPerStudent} soal per mahasiswi).`
+          ? `Berhasil disimpan! Durasi tiap soal (${updated.questionsPerStudent} soal per mahasiswi).`
           : updated.defaultTimeSec === 0
-          ? `Pengaturan tersimpan: tanpa batas waktu (${updated.questionsPerStudent} soal per mahasiswi).`
-          : `Pengaturan tersimpan: ${updated.defaultTimeSec} detik per soal (${updated.questionsPerStudent} soal per mahasiswi).`
+          ? `Berhasil disimpan! Tanpa batas waktu (${updated.questionsPerStudent} soal per mahasiswi).`
+          : `Berhasil disimpan! ${updated.defaultTimeSec} detik per soal (${updated.questionsPerStudent} soal per mahasiswi).`
       );
     } catch (err) {
       if (err instanceof Error && err.message === 'ADMIN_UNAUTHORIZED') {
-        logoutAdmin();
-        return;
+        const refreshed = await getFreshAdminToken(true);
+        if (refreshed && refreshed !== token) {
+          try {
+            const retried = await updateAdminSettings(
+              {
+                defaultTimeSec: resolvedTimeSec,
+                timerRule,
+                questionsPerStudent: resolvedCount,
+              },
+              refreshed
+            );
+            setDeck(retried);
+            deckUpdatedAtRef.current = retried.updatedAtMs;
+            setSettingsDirty(false);
+            setEditorSyncTick((t) => t + 1);
+            showNotice(
+              `Berhasil disimpan! ${retried.defaultTimeSec} detik per soal (${retried.questionsPerStudent} soal per mahasiswi).`
+            );
+            return;
+          } catch (retryErr) {
+            if (retryErr instanceof Error && retryErr.message === 'ADMIN_UNAUTHORIZED') {
+              logoutAdmin();
+              return;
+            }
+          }
+        } else {
+          logoutAdmin();
+          return;
+        }
       }
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.');
+      showError(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.');
     } finally {
       setSavingSettings(false);
     }
   };
 
+  // Event delegation tingkat dokumen agar tombol Simpan Pengaturan di Admin selalu merespons
+  const saveSettingsRef = useRef<() => Promise<void>>(() => handleSaveSettings());
+  saveSettingsRef.current = () => handleSaveSettings();
+
+  useEffect(() => {
+    const handleDelegatedSave = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      const btn = target?.closest<HTMLButtonElement>('[data-admin-action="save-settings"]');
+      if (!btn || btn.disabled) return;
+      event.preventDefault();
+      void saveSettingsRef.current();
+    };
+    document.addEventListener('click', handleDelegatedSave);
+    return () => document.removeEventListener('click', handleDelegatedSave);
+  }, []);
+
   const handleDeleteOne = async (participantId: string) => {
-    if (!adminToken) return;
+    const token = (await getFreshAdminToken()) ?? adminToken;
+    if (!token) return;
     try {
-      await deleteAdminParticipant(participantId, adminToken);
+      await deleteAdminParticipant(participantId, token);
       setParticipants((prev) => prev.filter((p) => p.participantId !== participantId));
       showNotice('Data peserta berhasil dihapus.');
     } catch (err) {
@@ -510,15 +642,16 @@ const AdminDashboardContent: React.FC = () => {
         logoutAdmin();
         return;
       }
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal menghapus peserta.');
+      showError(err instanceof Error ? err.message : 'Gagal menghapus peserta.');
     }
   };
 
   const handleClearAll = async () => {
-    if (!adminToken) return;
+    const token = (await getFreshAdminToken()) ?? adminToken;
+    if (!token) return;
     setConfirmClearOpen(false);
     try {
-      await clearAdminParticipants(adminToken);
+      await clearAdminParticipants(token);
       setParticipants([]);
       showNotice('Seluruh daftar nama dan papan skor peserta telah dibersihkan.');
     } catch (err) {
@@ -526,7 +659,7 @@ const AdminDashboardContent: React.FC = () => {
         logoutAdmin();
         return;
       }
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal menghapus daftar peserta.');
+      showError(err instanceof Error ? err.message : 'Gagal menghapus daftar peserta.');
     }
   };
 
@@ -590,15 +723,19 @@ const AdminDashboardContent: React.FC = () => {
 
       <main className="relative z-10 flex-1 max-w-7xl w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6">
         {notice && (
-          <div className="rounded-xl border border-emerald-400/50 bg-emerald-500/18 px-4 py-3 text-xs sm:text-sm font-semibold text-emerald-200 text-left">
-            {notice}
-          </div>
+          <FloatingToast
+            type="success"
+            message={notice}
+            onClose={() => setNotice(null)}
+          />
         )}
 
         {errorMsg && (
-          <div className="rounded-xl border border-rose-400/50 bg-rose-500/18 px-4 py-3 text-xs sm:text-sm font-semibold text-rose-200 text-left">
-            {errorMsg}
-          </div>
+          <FloatingToast
+            type="error"
+            message={errorMsg}
+            onClose={() => setErrorMsg(null)}
+          />
         )}
 
         {/* Navigasi Tab Admin */}
@@ -1468,7 +1605,7 @@ const AdminDashboardContent: React.FC = () => {
           /* ================================================================= */
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <form
-              onSubmit={(e) => void handleSaveSettings(e)}
+              onSubmit={(e) => e.preventDefault()}
               className="lg:col-span-8 rounded-[22px] border border-[#7cc4ff]/25 p-6 sm:p-7 space-y-6 backdrop-blur-[12px] text-left"
               style={{ backgroundColor: 'rgba(11, 45, 74, 0.78)' }}
             >
@@ -1673,9 +1810,10 @@ const AdminDashboardContent: React.FC = () => {
 
               <div className="pt-1">
                 <button
-                  type="submit"
+                  type="button"
+                  data-admin-action="save-settings"
                   disabled={savingSettings}
-                  className="min-h-[48px] px-6 py-3 rounded-[14px] font-extrabold text-sm text-[#041524] inline-flex items-center gap-2 hover:brightness-105 transition-all disabled:opacity-55"
+                  className="min-h-[48px] px-6 py-3 rounded-[14px] font-extrabold text-sm text-[#041524] inline-flex items-center gap-2 hover:brightness-105 transition-all disabled:opacity-55 cursor-pointer"
                   style={{
                     background: 'linear-gradient(135deg, #f3cf73 0%, #e5b94c 100%)',
                   }}
@@ -1684,7 +1822,7 @@ const AdminDashboardContent: React.FC = () => {
                   <span>
                     {savingSettings
                       ? 'Menyimpan...'
-                      : 'Simpan & Terapkan ke Mahasiswi'}
+                      : 'Simpan Pengaturan & Terapkan'}
                   </span>
                 </button>
               </div>
@@ -1740,6 +1878,7 @@ const AdminDashboardContent: React.FC = () => {
           /* TAB 5: KELOLA BANK SOAL, TAMBAH SOAL & PENJELASAN (KHUSUS ADMIN)  */
           /* ================================================================= */
           <QuizBankEditorPanel
+            showExportCard={false}
             externalDeckSyncTick={editorSyncTick}
             onDeckSaved={(updatedDeck) => {
               setDeck(updatedDeck);
@@ -1751,6 +1890,13 @@ const AdminDashboardContent: React.FC = () => {
               setQuestionsCountInput(String(updatedDeck.questionsPerStudent));
               setSettingsDirty(false);
             }}
+          />
+        )}
+
+        {!loading && (
+          <ExportAppDataCard
+            snapshot={deck ? deckToAppData(deck) : getAppData()}
+            onCopied={(msg) => showNotice(msg)}
           />
         )}
       </main>

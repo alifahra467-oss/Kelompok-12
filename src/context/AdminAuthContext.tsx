@@ -13,6 +13,7 @@ interface AdminAuthContextValue {
   authStatusLoading: boolean;
   signingIn: boolean;
   authError: string | null;
+  getFreshAdminToken: (forceRefresh?: boolean) => Promise<string | null>;
   loginWithGoogle: () => Promise<boolean>;
   logoutAdmin: () => Promise<void>;
   clearAuthError: () => void;
@@ -142,6 +143,28 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     };
   }, [authorizeFirebaseUser, clearSessionState]);
 
+  const getFreshAdminToken = useCallback(
+    async (forceRefresh = false): Promise<string | null> => {
+      const currentUser = auth?.currentUser;
+      if (currentUser) {
+        const email = currentUser.email?.trim().toLowerCase() ?? '';
+        if (currentUser.emailVerified && email === ALLOWED_ADMIN_EMAIL) {
+          try {
+            const freshToken = await currentUser.getIdToken(forceRefresh);
+            if (freshToken) {
+              setAdminToken(freshToken);
+              return freshToken;
+            }
+          } catch {
+            // Fallback ke token memori jika refresh gagal sementara
+          }
+        }
+      }
+      return adminToken;
+    },
+    [adminToken]
+  );
+
   const loginWithGoogle = useCallback(async (): Promise<boolean> => {
     if (!isFirebaseConfigured || !auth) {
       setAuthError('Autentikasi Google Firebase belum siap.');
@@ -197,6 +220,7 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         authStatusLoading,
         signingIn,
         authError,
+        getFreshAdminToken,
         loginWithGoogle,
         logoutAdmin,
         clearAuthError,
