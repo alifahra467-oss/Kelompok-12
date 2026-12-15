@@ -474,6 +474,28 @@ service cloud.firestore {
         data.checkedInAt is timestamp;
     }
 
+    function isValidQuizSettingsConfig(data) {
+      return data.keys().hasAll([
+          'settingId', 'title', 'subtitle', 'timeMode', 'defaultTime',
+          'questionCount', 'questions', 'updatedAtMs', 'updatedByEmail', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'settingId', 'title', 'subtitle', 'timeMode', 'defaultTime',
+          'questionCount', 'questions', 'updatedAtMs', 'updatedByEmail', 'updatedAt'
+        ]) &&
+        isValidId(data.settingId) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.subtitle is string && data.subtitle.size() >= 1 && data.subtitle.size() <= 180 &&
+        data.timeMode in ['GLOBAL', 'PER_QUESTION'] &&
+        data.defaultTime is number && data.defaultTime >= 0 && data.defaultTime <= 600 &&
+        data.questionCount is number && data.questionCount >= 1 && data.questionCount <= 500 &&
+        data.questions is list && data.questions.size() >= 1 && data.questions.size() <= 500 &&
+        data.questions[0] is map &&
+        data.updatedAtMs is number && data.updatedAtMs >= 0 &&
+        data.updatedByEmail is string && data.updatedByEmail.size() >= 3 && data.updatedByEmail.size() <= 120 &&
+        data.updatedAt is timestamp;
+    }
+
     // 1. Course
     match /course/{courseId} {
       allow get: if isValidId(courseId);
@@ -853,6 +875,18 @@ service cloud.firestore {
         incoming().checkinId == checkinId &&
         incoming().checkedInAt == request.time;
       allow update, delete: if isLecturer() && isValidId(checkinId);
+    }
+
+    // 19. Quiz Settings Config (Real-time sync across all participant devices; Admin-only writes)
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if isLecturer() && resource.data.timeMode is string;
+      allow create, update: if isLecturer() && isValidId(settingId) &&
+        isValidQuizSettingsConfig(incoming()) &&
+        incoming().settingId == settingId &&
+        incoming().updatedByEmail == request.auth.token.email &&
+        incoming().updatedAt == request.time;
+      allow delete: if isLecturer() && isValidId(settingId);
     }
   }
 }

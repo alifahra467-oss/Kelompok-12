@@ -51,6 +51,7 @@ import {
   fetchPublicQuizConfig,
   getInitialPublicQuizConfig,
   registerStudentParticipant,
+  subscribeCloudQuizConfig,
   syncSessionDeck,
   syncStudentProgress,
   type PublicQuizConfig,
@@ -382,6 +383,34 @@ export const QuizPlayPage: React.FC = () => {
       }, 4000);
     };
 
+    // 1. Listener Real-Time Firebase Firestore (onSnapshot ke settings/quizConfig)
+    const unsubscribeCloud = subscribeCloudQuizConfig(({ config: cloudConfig, deck: cloudDeck, updatedAtMs }) => {
+      if (!active) return;
+      setConfig(cloudConfig);
+      setLoadingConfig(false);
+
+      const currentSession = sessionRef.current;
+      const effectiveUpdatedAtMs = updatedAtMs || Date.now();
+      if (
+        (phase === 'PLAYING' || phase === 'FINISHED') &&
+        currentSession &&
+        effectiveUpdatedAtMs !== sessionDeckUpdatedAtRef.current
+      ) {
+        const targetTotal = Math.max(
+          1,
+          Math.min(cloudDeck.questions.length, Number(cloudDeck.questionsPerStudent) || 1)
+        );
+        applySyncedDeckToActiveSession({
+          questions: cloudDeck.questions.slice(0, targetTotal),
+          timerRule: cloudDeck.timerRule,
+          defaultTimeSec: Number(cloudDeck.defaultTimeSec),
+          title: cloudDeck.title,
+          subtitle: cloudDeck.subtitle,
+          deckUpdatedAtMs: effectiveUpdatedAtMs,
+        });
+      }
+    });
+
     const checkDeckUpdates = async () => {
       const fresh = await fetchPublicQuizConfig();
       if (!active) return;
@@ -423,7 +452,7 @@ export const QuizPlayPage: React.FC = () => {
 
     const intervalId = window.setInterval(() => {
       void checkDeckUpdates();
-    }, 2500);
+    }, 8000);
 
     const handleWake = () => {
       if (document.visibilityState === 'visible') {
@@ -450,6 +479,7 @@ export const QuizPlayPage: React.FC = () => {
 
     return () => {
       active = false;
+      unsubscribeCloud();
       window.clearInterval(intervalId);
       window.removeEventListener('focus', handleWake);
       document.removeEventListener('visibilitychange', handleWake);

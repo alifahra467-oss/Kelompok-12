@@ -5,6 +5,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   runTransaction,
@@ -14,8 +15,15 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type Unsubscribe,
 } from 'firebase/firestore';
-import { auth, db, handleFirestoreError } from '../lib/firebase';
+import { auth, db, handleFirestoreError, isFirebaseConfigured } from '../lib/firebase';
+import {
+  sanitizeNadiaQuizDeck,
+  type DeckTimerRule,
+  type NadiaQuizDeck,
+  type NadiaQuizQuestion,
+} from '../lib/nadiaQuizData';
 import { DEMO_COURSE, DEMO_QUESTIONS, DEMO_TOPICS } from '../lib/demoSeed';
 import {
   ULUMUL_QURAN_COURSE,
@@ -1309,4 +1317,208 @@ export async function claimStudentBuzzer(params: {
     }
     return { won: false, message: 'Gagal mengklaim buzzer. Periksa koneksi Anda.' };
   }
+}
+
+// ==========================================
+// QUIZ SETTINGS CONFIG SYNC (settings/quizConfig)
+// ==========================================
+
+export const QUIZ_SETTINGS_COLLECTION = 'settings';
+export const QUIZ_CONFIG_DOC_ID = 'quizConfig';
+export const QUIZ_CONFIG_PATH = `${QUIZ_SETTINGS_COLLECTION}/${QUIZ_CONFIG_DOC_ID}`;
+
+export interface QuizSettingsConfigDoc {
+  settingId: string;
+  title: string;
+  subtitle: string;
+  timeMode: DeckTimerRule;
+  defaultTime: number;
+  questionCount: number;
+  questions: NadiaQuizQuestion[];
+  updatedAtMs: number;
+  updatedByEmail: string;
+  deck: NadiaQuizDeck;
+}
+
+function sanitizeQuestionsForFirestore(questions: NadiaQuizQuestion[]): NadiaQuizQuestion[] {
+  return questions.slice(0, 500).map((q, idx) => ({
+    id: clampStr(q.id, 80) || `q_${Date.now()}_${idx + 1}`,
+    topic: clampStr(q.topic, 80) || 'Ulumul Qur’an II',
+    questionText: (q.questionText ?? '').trim().slice(0, 5000) || `Pertanyaan ${idx + 1}`,
+    options: (Array.isArray(q.options) ? q.options : [])
+      .filter((o): o is string => typeof o === 'string')
+      .slice(0, 6)
+      .map((opt) => opt.slice(0, 1500)),
+    correctIndex: Number.isInteger(q.correctIndex) && q.correctIndex >= 0 ? q.correctIndex : 0,
+    explanation: (q.explanation ?? '').trim().slice(0, 5000),
+    explanationMode:
+      q.explanationMode === 'AUTO_AFTER_ANSWER' ||
+      q.explanationMode === 'HIDDEN' ||
+      q.explanationMode === 'TOGGLE'
+        ? q.explanationMode
+        : 'TOGGLE',
+    points:
+      typeof q.points === 'number' && Number.isFinite(q.points) && q.points > 0
+        ? Math.min(1000, Math.round(q.points))
+        : 100,
+    timeLimitSec:
+      typeof q.timeLimitSec === 'number' && Number.isFinite(q.timeLimitSec) && q.timeLimitSec >= 0
+        ? Math.min(600, Math.round(q.timeLimitSec))
+        : 45,
+  }));
+}
+
+function parseQuizSettingsSnapshotData(
+  raw: Record<string, unknown> | undefined
+): QuizSettingsConfigDoc | null {
+  if (!raw || typeof raw !== 'object') return null;
+
+  const rawTimeMode = raw.timeMode ?? raw.timerRule;
+  const rawDefaultTime = raw.defaultTime ?? raw.defaultTimeSec ?? raw.timePerQuestion;
+  const rawQuestionCount = raw.questionCount ?? raw.questionsPerStudent ?? raw.totalQuestions;
+
+  let resolvedUpdatedAtMs =
+    typeof raw.updatedAtMs === 'number' && Number.isFinite(raw.updatedAtMs) && raw.updatedAtMs > 0
+      ? Math.round(raw.updatedAtMs)
+      : 0;
+  if (resolvedUpdatedAtMs === 0 && raw.updatedAt instanceof Timestamp) {
+    resolvedUpdatedAtMs = raw.updatedAt.toMillis();
+  }
+
+  const deck = sanitizeNadiaQuizDeck({
+    title: raw.title,
+    subtitle: raw.subtitle,
+    timerRule: rawTimeMode === 'PER_QUESTION' ? 'PER_QUESTION' : 'GLOBAL',
+    defaultTimeSec:
+      typeof rawDefaultTime === 'number' && Number.isFinite(rawDefaultTime)
+        ? rawDefaultTime
+        : 45,
+    questionsPerStudent:
+      typeof rawQuestionCount === 'number' && Number.isFinite(rawQuestionCount)
+        ? rawQuestionCount
+        : 15,
+    questions: raw.questions,
+    updatedAtMs: resolvedUpdatedAtMs,
+  });
+
+  const clampedCount = Math.max(1, Math.min(deck.questions.length, deck.questionsPerStudent));
+  const normalizedDeck: NadiaQuizDeck = {
+    ...deck,
+    questionsPerStudent: clampedCount,
+  };
+
+  return {
+    settingId: typeof raw.settingId === 'string' && raw.settingId ? raw.settingId : QUIZ_CONFIG_DOC_ID,
+    title: normalizedDeck.title,
+    subtitle: normalizedDeck.subtitle,
+    timeMode: normalizedDeck.timerRule,
+    defaultTime: normalizedDeck.defaultTimeSec,
+    questionCount: normalizedDeck.questionsPerStudent,
+    questions: normalizedDeck.questions,
+    updatedAtMs: normalizedDeck.updatedAtMs,
+    updatedByEmail: typeof raw.updatedByEmail === 'string' ? raw.updatedByEmail : '',
+    deck: normalizedDeck,
+  };
+}
+
+export async function fetchFirestoreQuizConfig(): Promise<QuizSettingsConfigDoc | null> {
+  if (!isFirebaseConfigured || !db) return null;
+  try {
+    const snap = await getDoc(doc(db, QUIZ_SETTINGS_COLLECTION, QUIZ_CONFIG_DOC_ID));
+    if (!snap.exists()) return null;
+    return parseQuizSettingsSnapshotData(snap.data() as Record<string, unknown>);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, QUIZ_CONFIG_PATH);
+  }
+}
+
+export async function saveFirestoreQuizConfig(
+  deck: NadiaQuizDeck
+): Promise<QuizSettingsConfigDoc> {
+  if (!isFirebaseConfigured || !db) {
+    throw new Error('Firebase Firestore belum dikonfigurasi.');
+  }
+  const email = auth?.currentUser?.email?.trim();
+  if (!email) {
+    throw new Error('Sesi akun Google Admin belum terautentikasi di Firebase.');
+  }
+
+  const sanitized = sanitizeNadiaQuizDeck({
+    ...deck,
+    updatedAtMs: deck.updatedAtMs && deck.updatedAtMs > 0 ? deck.updatedAtMs : Date.now(),
+  });
+  const safeQuestions = sanitizeQuestionsForFirestore(sanitized.questions);
+  const safeQuestionCount = Math.max(
+    1,
+    Math.min(safeQuestions.length, sanitized.questionsPerStudent)
+  );
+  const safeDefaultTime = Math.max(0, Math.min(600, Math.round(sanitized.defaultTimeSec)));
+  const updatedAtMs = Math.max(Date.now(), sanitized.updatedAtMs || Date.now());
+
+  const payload = {
+    settingId: QUIZ_CONFIG_DOC_ID,
+    title: clampStr(sanitized.title, 160) || 'Quizizz Review Materi Ulumul Qur’an II',
+    subtitle: clampStr(sanitized.subtitle, 180) || 'Kelompok 12 · STIU Darul Hikmah',
+    timeMode: sanitized.timerRule,
+    defaultTime: safeDefaultTime,
+    questionCount: safeQuestionCount,
+    questions: safeQuestions,
+    updatedAtMs,
+    updatedByEmail: clampStr(email, 120),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, QUIZ_SETTINGS_COLLECTION, QUIZ_CONFIG_DOC_ID), payload);
+    const savedDeck: NadiaQuizDeck = {
+      title: payload.title,
+      subtitle: payload.subtitle,
+      timerRule: payload.timeMode,
+      defaultTimeSec: payload.defaultTime,
+      questionsPerStudent: payload.questionCount,
+      questions: safeQuestions,
+      updatedAtMs,
+    };
+    return {
+      settingId: QUIZ_CONFIG_DOC_ID,
+      title: savedDeck.title,
+      subtitle: savedDeck.subtitle,
+      timeMode: savedDeck.timerRule,
+      defaultTime: savedDeck.defaultTimeSec,
+      questionCount: savedDeck.questionsPerStudent,
+      questions: savedDeck.questions,
+      updatedAtMs,
+      updatedByEmail: payload.updatedByEmail,
+      deck: savedDeck,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, QUIZ_CONFIG_PATH);
+  }
+}
+
+export function subscribeFirestoreQuizConfig(
+  onData: (config: QuizSettingsConfigDoc | null) => void,
+  onError?: (error: unknown) => void
+): Unsubscribe {
+  if (!isFirebaseConfigured || !db) {
+    return () => {};
+  }
+
+  return onSnapshot(
+    doc(db, QUIZ_SETTINGS_COLLECTION, QUIZ_CONFIG_DOC_ID),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData(parseQuizSettingsSnapshotData(snap.data() as Record<string, unknown>));
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, QUIZ_CONFIG_PATH);
+      } catch (wrapped) {
+        onError?.(wrapped);
+      }
+    }
+  );
 }

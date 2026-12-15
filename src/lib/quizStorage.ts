@@ -1,5 +1,6 @@
 import {
   appDataToDeck,
+  applyCloudDeckToAppData,
   clearPermanentAdminSettings,
   deckToAppData,
   getAppData,
@@ -20,8 +21,80 @@ import {
   type NadiaQuizDeck,
   type NadiaQuizQuestion,
 } from './nadiaQuizData';
+import {
+  fetchFirestoreQuizConfig,
+  saveFirestoreQuizConfig,
+  subscribeFirestoreQuizConfig,
+  type QuizSettingsConfigDoc,
+} from '../services/firestoreService';
 
 export const QUIZ_QUESTIONS_STORAGE_KEY = LEGACY_QUESTIONS_STORAGE_KEY;
+
+let latestCloudConfig: QuizSettingsConfigDoc | null = null;
+
+function cloudConfigToPublicConfig(cloud: QuizSettingsConfigDoc): PublicQuizConfig {
+  const totalQuestions = Math.max(
+    1,
+    Math.min(cloud.questions.length, Number(cloud.questionCount) || 1)
+  );
+  return {
+    title: cloud.title,
+    subtitle: cloud.subtitle,
+    defaultTimeSec: Number(cloud.defaultTime),
+    timerRule: cloud.timeMode,
+    questionsPerStudent: totalQuestions,
+    totalBankQuestions: cloud.questions.length,
+    deckUpdatedAtMs: cloud.updatedAtMs || undefined,
+  };
+}
+
+async function safeFetchFirestoreQuizConfigWithTimeout(
+  timeoutMs = 2800
+): Promise<QuizSettingsConfigDoc | null> {
+  try {
+    const cloud = await Promise.race([
+      fetchFirestoreQuizConfig(),
+      new Promise<null>((resolve) => {
+        setTimeout(() => resolve(null), timeoutMs);
+      }),
+    ]);
+    if (cloud) {
+      latestCloudConfig = cloud;
+      applyCloudDeckToAppData(cloud.deck);
+    }
+    return cloud;
+  } catch {
+    return latestCloudConfig;
+  }
+}
+
+export function subscribeCloudQuizConfig(
+  onUpdate: (payload: {
+    config: PublicQuizConfig;
+    deck: NadiaQuizDeck;
+    updatedAtMs: number;
+  }) => void,
+  onMissingOrError?: () => void
+): () => void {
+  return subscribeFirestoreQuizConfig(
+    (cloud) => {
+      if (!cloud) {
+        onMissingOrError?.();
+        return;
+      }
+      latestCloudConfig = cloud;
+      applyCloudDeckToAppData(cloud.deck);
+      onUpdate({
+        config: cloudConfigToPublicConfig(cloud),
+        deck: cloud.deck,
+        updatedAtMs: cloud.updatedAtMs,
+      });
+    },
+    () => {
+      onMissingOrError?.();
+    }
+  );
+}
 
 export function loadStoredQuizQuestions(): NadiaQuizQuestion[] {
   const defaults = DEFAULT_NADIA_QUESTIONS.map((q) => ({
@@ -121,6 +194,9 @@ export interface AdminParticipantRecord {
 }
 
 export function getInitialPublicQuizConfig(): PublicQuizConfig {
+  if (latestCloudConfig) {
+    return cloudConfigToPublicConfig(latestCloudConfig);
+  }
   const localAppData = getAppData();
   const currentSettings = getCurrentSettings();
   const totalQuestions = Math.max(
@@ -140,10 +216,21 @@ export function getInitialPublicQuizConfig(): PublicQuizConfig {
 }
 
 export async function fetchPublicQuizConfig(): Promise<PublicQuizConfig> {
+  const cloud = await safeFetchFirestoreQuizConfigWithTimeout(2500);
   const localAppData = getAppData();
   const perm = loadPermanentAdminSettings();
   const currentSettings = getCurrentSettings();
   const fallback = appDataToDeck(localAppData);
+
+  const localSavedAtMs = Math.max(
+    perm?.savedAtMs ?? 0,
+    localAppData.locallyModified ? localAppData.updatedAtMs || 0 : 0
+  );
+
+  // Prioritaskan Firestore settings/quizConfig apabila tersedia dan tidak kalah baru dari edit offline lokal
+  if (cloud && !(localAppData.locallyModified && localSavedAtMs > cloud.updatedAtMs)) {
+    return cloudConfigToPublicConfig(cloud);
+  }
 
   try {
     const res = await fetch('/api/kelompok12/public-config', { cache: 'no-store' });
@@ -154,12 +241,13 @@ export async function fetchPublicQuizConfig(): Promise<PublicQuizConfig> {
           ? data.deckUpdatedAtMs
           : 0;
 
-      const localSavedAtMs = Math.max(
-        perm?.savedAtMs ?? 0,
-        localAppData.locallyModified ? localAppData.updatedAtMs || 0 : 0
-      );
+      if (cloud && cloud.updatedAtMs >= serverUpdatedAtMs) {
+        return {
+          ...cloudConfigToPublicConfig(cloud),
+          appVersion: typeof data.appVersion === 'string' ? data.appVersion : undefined,
+        };
+      }
 
-      // Jangan pernah timpa nilai localStorage yang sudah disimpan Admin dengan default server (updatedAtMs = 0) atau data lebih lama
       if (localSavedAtMs > 0 && localSavedAtMs > serverUpdatedAtMs) {
         const total = Math.max(
           1,
@@ -191,7 +279,6 @@ export async function fetchPublicQuizConfig(): Promise<PublicQuizConfig> {
           ? data.questionsPerStudent
           : Number(currentSettings.totalQuestions);
 
-      // Jika server punya pembaruan eksplisit dari Admin (serverUpdatedAtMs > 0), selaraskan ke localStorage permanen
       if (serverUpdatedAtMs > 0 && serverUpdatedAtMs >= localSavedAtMs) {
         savePermanentAdminSettings({
           timePerQuestion: resolvedTimeSec,
@@ -229,7 +316,7 @@ export async function fetchPublicQuizConfig(): Promise<PublicQuizConfig> {
       };
     }
   } catch {
-    // Fallback ke APP_DATA & quiz_admin_settings_permanent lokal
+    // Fallback ke Firestore cache / APP_DATA & quiz_admin_settings_permanent lokal
   }
 
   return getInitialPublicQuizConfig();
@@ -238,6 +325,7 @@ export async function fetchPublicQuizConfig(): Promise<PublicQuizConfig> {
 export async function registerStudentParticipant(
   name: string
 ): Promise<RegisteredParticipantSession> {
+  const cloud = latestCloudConfig ?? (await safeFetchFirestoreQuizConfigWithTimeout(2500));
   const localAppData = getAppData();
   const perm = loadPermanentAdminSettings();
   const currentSettings = getCurrentSettings();
@@ -261,12 +349,58 @@ export async function registerStudentParticipant(
     localAppData.locallyModified ? localAppData.updatedAtMs || 0 : 0
   );
 
-  // Pastikan perubahan lokal Admin pada browser ini tidak tertimpa default server 30 detik
+  // Prioritas 1: Perubahan offline lokal Admin yang lebih baru daripada cloud/server
+  if (
+    localAppData.locallyModified &&
+    localSavedAtMs > Math.max(cloud?.updatedAtMs ?? 0, serverDeckUpdatedAtMs)
+  ) {
+    const sourceQuestions =
+      localAppData.questions.length > 0 ? localAppData.questions : data.questions;
+    const targetTotal = Math.max(
+      1,
+      Math.min(
+        sourceQuestions.length,
+        Number(perm?.totalQuestions ?? localAppData.totalQuestions) || 1
+      )
+    );
+    return {
+      participantId: data.participantId,
+      studentToken: data.studentToken,
+      name: data.name || name.trim(),
+      avatarId: typeof data.avatarId === 'number' ? data.avatarId : 0,
+      questions: sourceQuestions.slice(0, targetTotal),
+      timerRule: perm?.timerRule ?? localAppData.timerRule,
+      defaultTimeSec: Number(perm?.timePerQuestion ?? currentSettings.timePerQuestion),
+      title: localAppData.title,
+      subtitle: localAppData.subtitle,
+      deckUpdatedAtMs: localSavedAtMs,
+    };
+  }
+
+  // Prioritas 2: Konfigurasi aktif dari Firebase Firestore (settings/quizConfig)
+  if (cloud && cloud.questions.length > 0 && cloud.updatedAtMs >= serverDeckUpdatedAtMs) {
+    const targetTotal = Math.max(
+      1,
+      Math.min(cloud.questions.length, Number(cloud.questionCount) || 1)
+    );
+    return {
+      participantId: data.participantId,
+      studentToken: data.studentToken,
+      name: data.name || name.trim(),
+      avatarId: typeof data.avatarId === 'number' ? data.avatarId : 0,
+      questions: cloud.questions.slice(0, targetTotal),
+      timerRule: cloud.timeMode,
+      defaultTimeSec: Number(cloud.defaultTime),
+      title: cloud.title,
+      subtitle: cloud.subtitle,
+      deckUpdatedAtMs: cloud.updatedAtMs || Date.now(),
+    };
+  }
+
+  // Prioritas 3: Pengaturan permanen lokal jika lebih baru daripada server
   if (localSavedAtMs > 0 && localSavedAtMs > serverDeckUpdatedAtMs) {
     const sourceQuestions =
-      localAppData.locallyModified && localAppData.questions.length > 0
-        ? localAppData.questions
-        : data.questions;
+      localAppData.questions.length > 0 ? localAppData.questions : data.questions;
     const targetTotal = Math.max(
       1,
       Math.min(
@@ -309,8 +443,40 @@ export async function syncSessionDeck(
   participantId: string,
   studentToken: string
 ): Promise<SyncedSessionDeck | null> {
+  const cloud = latestCloudConfig ?? (await safeFetchFirestoreQuizConfigWithTimeout(2000));
   const perm = loadPermanentAdminSettings();
   const currentSettings = getCurrentSettings();
+
+  if (cloud && cloud.questions.length > 0) {
+    const targetTotal = Math.max(
+      1,
+      Math.min(cloud.questions.length, Number(cloud.questionCount) || 1)
+    );
+    return {
+      questions: cloud.questions.slice(0, targetTotal),
+      timerRule: cloud.timeMode,
+      defaultTimeSec: Number(cloud.defaultTime),
+      title: cloud.title,
+      subtitle: cloud.subtitle,
+      deckUpdatedAtMs: cloud.updatedAtMs || Date.now(),
+    };
+  }
+
+  if (studentToken === 'local') {
+    const localData = getAppData();
+    const targetTotal = Math.max(
+      1,
+      Math.min(localData.questions.length, Number(localData.totalQuestions) || 1)
+    );
+    return {
+      questions: localData.questions.slice(0, targetTotal),
+      timerRule: localData.timerRule,
+      defaultTimeSec: Number(localData.timePerQuestion),
+      title: localData.title,
+      subtitle: localData.subtitle,
+      deckUpdatedAtMs: localData.updatedAtMs || Date.now(),
+    };
+  }
 
   try {
     const res = await fetch(
@@ -396,7 +562,9 @@ export async function syncStudentProgress(
 export async function loadQuizDeck(adminToken: string): Promise<NadiaQuizDeck> {
   const localAppData = getAppData();
   const perm = loadPermanentAdminSettings();
+  const cloudPromise = safeFetchFirestoreQuizConfigWithTimeout(3500);
 
+  let serverDeck: NadiaQuizDeck | null = null;
   try {
     const res = await fetch('/api/kelompok12/quiz', {
       cache: 'no-store',
@@ -410,51 +578,7 @@ export async function loadQuizDeck(adminToken: string): Promise<NadiaQuizDeck> {
     if (res.ok) {
       const data = (await res.json()) as { deck?: unknown };
       if (data.deck) {
-        const serverDeck = sanitizeNadiaQuizDeck(data.deck);
-        const localSavedAtMs = Math.max(
-          perm?.savedAtMs ?? 0,
-          localAppData.locallyModified ? localAppData.updatedAtMs || 0 : 0
-        );
-
-        // Jika ada pengaturan/bank soal tersimpan di localStorage yang lebih baru dari server (mis. setelah server restart ke default 30 dtk)
-        if (localSavedAtMs > 0 && localSavedAtMs > serverDeck.updatedAtMs) {
-          const mergedQuestions =
-            localAppData.locallyModified && localAppData.updatedAtMs > serverDeck.updatedAtMs
-              ? localAppData.questions
-              : serverDeck.questions;
-          const mergedDeck = sanitizeNadiaQuizDeck({
-            ...serverDeck,
-            questions: mergedQuestions,
-            defaultTimeSec: Number(perm?.timePerQuestion ?? localAppData.timePerQuestion),
-            timerRule: perm?.timerRule ?? localAppData.timerRule,
-            questionsPerStudent: Math.max(
-              1,
-              Math.min(
-                mergedQuestions.length,
-                Number(perm?.totalQuestions ?? localAppData.totalQuestions) || 1
-              )
-            ),
-            updatedAtMs: localSavedAtMs,
-          });
-
-          try {
-            const pushed = await saveQuizDeck(mergedDeck, adminToken);
-            return pushed.deck;
-          } catch {
-            return mergedDeck;
-          }
-        }
-
-        if (serverDeck.updatedAtMs > 0) {
-          savePermanentAdminSettings({
-            timePerQuestion: serverDeck.defaultTimeSec,
-            totalQuestions: serverDeck.questionsPerStudent,
-            timerRule: serverDeck.timerRule,
-            savedAtMs: serverDeck.updatedAtMs,
-          });
-        }
-        setAppData(deckToAppData(serverDeck, false), { locallyModified: false });
-        return serverDeck;
+        serverDeck = sanitizeNadiaQuizDeck(data.deck);
       }
     }
   } catch (err) {
@@ -463,7 +587,76 @@ export async function loadQuizDeck(adminToken: string): Promise<NadiaQuizDeck> {
     }
   }
 
-  return appDataToDeck(localAppData);
+  const cloud = await cloudPromise;
+  const localSavedAtMs = Math.max(
+    perm?.savedAtMs ?? 0,
+    localAppData.locallyModified ? localAppData.updatedAtMs || 0 : 0
+  );
+
+  // Jika ada perubahan lokal Admin yang lebih baru daripada Firestore dan server, sinkronkan ke cloud
+  if (
+    localAppData.locallyModified &&
+    localSavedAtMs > Math.max(cloud?.updatedAtMs ?? 0, serverDeck?.updatedAtMs ?? 0)
+  ) {
+    const baseDeck = cloud?.deck ?? serverDeck ?? appDataToDeck(localAppData);
+    const mergedDeck = sanitizeNadiaQuizDeck({
+      ...baseDeck,
+      questions: localAppData.questions.length > 0 ? localAppData.questions : baseDeck.questions,
+      defaultTimeSec: Number(perm?.timePerQuestion ?? localAppData.timePerQuestion),
+      timerRule: perm?.timerRule ?? localAppData.timerRule,
+      questionsPerStudent: Math.max(
+        1,
+        Math.min(
+          localAppData.questions.length || baseDeck.questions.length,
+          Number(perm?.totalQuestions ?? localAppData.totalQuestions) || 1
+        )
+      ),
+      updatedAtMs: localSavedAtMs,
+    });
+    try {
+      const pushed = await saveQuizDeck(mergedDeck, adminToken);
+      return pushed.deck;
+    } catch {
+      return mergedDeck;
+    }
+  }
+
+  // Jika Firestore memiliki konfigurasi aktif yang lebih baru atau setara dengan server
+  if (cloud && cloud.updatedAtMs >= (serverDeck?.updatedAtMs ?? 0)) {
+    applyCloudDeckToAppData(cloud.deck);
+    return cloud.deck;
+  }
+
+  if (serverDeck) {
+    if (serverDeck.updatedAtMs > 0) {
+      savePermanentAdminSettings({
+        timePerQuestion: serverDeck.defaultTimeSec,
+        totalQuestions: serverDeck.questionsPerStudent,
+        timerRule: serverDeck.timerRule,
+        savedAtMs: serverDeck.updatedAtMs,
+      });
+    }
+    setAppData(deckToAppData(serverDeck, false), { locallyModified: false });
+    if (!cloud) {
+      // Seed awal Firestore settings/quizConfig secara non-blocking agar peserta langsung tersinkron
+      void saveFirestoreQuizConfig(serverDeck)
+        .then((savedCloud) => {
+          latestCloudConfig = savedCloud;
+        })
+        .catch(() => {});
+    }
+    return serverDeck;
+  }
+
+  const fallbackDeck = appDataToDeck(localAppData);
+  if (!cloud) {
+    void saveFirestoreQuizConfig(fallbackDeck)
+      .then((savedCloud) => {
+        latestCloudConfig = savedCloud;
+      })
+      .catch(() => {});
+  }
+  return fallbackDeck;
 }
 
 export async function saveQuizDeck(
@@ -479,7 +672,7 @@ export async function saveQuizDeck(
     updatedAtMs: nowMs,
   });
 
-  // Simpan segera ke localStorage permanen, APP_DATA, & window.APP_DATA
+  // 1. Simpan segera ke localStorage permanen & APP_DATA
   savePermanentAdminSettings({
     timePerQuestion: payload.defaultTimeSec,
     totalQuestions: payload.questionsPerStudent,
@@ -488,59 +681,106 @@ export async function saveQuizDeck(
   });
   setAppData(deckToAppData(payload, true), { locallyModified: true });
 
-  const res = await fetch('/api/kelompok12/quiz', {
-    method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${adminToken}`,
-    },
-    body: JSON.stringify({ deck: payload }),
+  // 2. Sinkronkan ke Firebase Firestore (settings/quizConfig) untuk semua perangkat secara real-time
+  let cloudSaved: QuizSettingsConfigDoc | null = null;
+  let cloudError: unknown = null;
+  try {
+    cloudSaved = await saveFirestoreQuizConfig(payload);
+    latestCloudConfig = cloudSaved;
+  } catch (err) {
+    cloudError = err;
+  }
+
+  // 3. Sinkronkan juga ke backend Express agar papan skor/peserta server tetap selaras
+  let serverSavedDeck: NadiaQuizDeck | null = null;
+  try {
+    const res = await fetch('/api/kelompok12/quiz', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({ deck: cloudSaved?.deck ?? payload }),
+    });
+    if (res.status === 401 || res.status === 403) {
+      throw new Error('ADMIN_UNAUTHORIZED');
+    }
+    if (res.ok) {
+      const data = (await res.json()) as { deck?: unknown };
+      if (data.deck) {
+        serverSavedDeck = sanitizeNadiaQuizDeck(data.deck);
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message === 'ADMIN_UNAUTHORIZED') {
+      throw err;
+    }
+  }
+
+  if (cloudError && !serverSavedDeck) {
+    throw new Error(
+      'Perubahan tersimpan di browser ini, tetapi gagal menyinkronkan ke Firebase Firestore. Periksa koneksi internet Anda.'
+    );
+  }
+
+  const finalDeck = cloudSaved?.deck ?? serverSavedDeck ?? payload;
+  const finalAtMs = Math.max(nowMs, finalDeck.updatedAtMs || nowMs);
+
+  savePermanentAdminSettings({
+    timePerQuestion: finalDeck.defaultTimeSec,
+    totalQuestions: finalDeck.questionsPerStudent,
+    timerRule: finalDeck.timerRule,
+    savedAtMs: finalAtMs,
+  });
+  setAppData(deckToAppData({ ...finalDeck, updatedAtMs: finalAtMs }, false), {
+    locallyModified: false,
   });
 
-  if (res.status === 401 || res.status === 403) {
-    throw new Error('ADMIN_UNAUTHORIZED');
-  }
-  if (!res.ok) {
-    throw new Error('Perubahan tersimpan di browser ini, tetapi gagal menyinkronkan ke server.');
-  }
-  const data = (await res.json()) as { deck?: unknown };
-  if (data.deck) {
-    const saved = sanitizeNadiaQuizDeck(data.deck);
-    savePermanentAdminSettings({
-      timePerQuestion: saved.defaultTimeSec,
-      totalQuestions: saved.questionsPerStudent,
-      timerRule: saved.timerRule,
-      savedAtMs: Math.max(nowMs, saved.updatedAtMs || nowMs),
-    });
-    setAppData(deckToAppData(saved, false), { locallyModified: false });
-    return { deck: saved, savedToServer: true };
-  }
-  setAppData(deckToAppData(payload, false), { locallyModified: false });
-  return { deck: payload, savedToServer: true };
+  return { deck: { ...finalDeck, updatedAtMs: finalAtMs }, savedToServer: true };
 }
 
 export async function resetQuizDeckToDefault(adminToken: string): Promise<NadiaQuizDeck> {
   clearPermanentAdminSettings();
   const restoredLocal = resetAppDataToDefault();
-
-  const res = await fetch('/api/kelompok12/quiz/reset', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${adminToken}`,
-    },
+  const resetDeck = sanitizeNadiaQuizDeck({
+    ...createDefaultNadiaQuizDeck(),
+    updatedAtMs: Date.now(),
   });
-  if (res.status === 401 || res.status === 403) {
-    throw new Error('ADMIN_UNAUTHORIZED');
+
+  try {
+    const savedCloud = await saveFirestoreQuizConfig(resetDeck);
+    latestCloudConfig = savedCloud;
+  } catch {
+    // Tetap lanjut reset di server Express
   }
-  if (!res.ok) {
-    throw new Error('Gagal mereset soal di server.');
+
+  try {
+    const res = await fetch('/api/kelompok12/quiz/reset', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+      },
+    });
+    if (res.status === 401 || res.status === 403) {
+      throw new Error('ADMIN_UNAUTHORIZED');
+    }
+    if (res.ok) {
+      const data = (await res.json()) as { deck?: unknown };
+      if (data.deck) {
+        const restored = sanitizeNadiaQuizDeck({
+          ...(data.deck as Record<string, unknown>),
+          updatedAtMs: Date.now(),
+        });
+        applyCloudDeckToAppData(restored);
+        return restored;
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message === 'ADMIN_UNAUTHORIZED') {
+      throw err;
+    }
   }
-  const data = (await res.json()) as { deck?: unknown };
-  if (data.deck) {
-    const restored = sanitizeNadiaQuizDeck(data.deck);
-    setAppData(deckToAppData(restored, false), { locallyModified: false });
-    return restored;
-  }
+
   return appDataToDeck(restoredLocal);
 }
 
@@ -554,9 +794,21 @@ export async function updateAdminSettings(
 ): Promise<NadiaQuizDeck> {
   const nowMs = Date.now();
   const safeTime = Math.max(0, Math.min(600, Math.round(Number(settings.defaultTimeSec))));
-  const safeCount = Math.max(1, Math.min(500, Math.round(Number(settings.questionsPerStudent))));
+  const baseDeck = latestCloudConfig?.deck ?? appDataToDeck(getAppData());
+  const safeCount = Math.max(
+    1,
+    Math.min(baseDeck.questions.length, Math.round(Number(settings.questionsPerStudent)))
+  );
 
-  // Simpan permanen ke kunci khusus quiz_admin_settings_permanent & APP_DATA sebelum mengirim ke server
+  const deckToSync = sanitizeNadiaQuizDeck({
+    ...baseDeck,
+    defaultTimeSec: safeTime,
+    timerRule: settings.timerRule,
+    questionsPerStudent: safeCount,
+    updatedAtMs: nowMs,
+  });
+
+  // 1. Simpan permanen ke localStorage & APP_DATA sebelum mengirim ke cloud
   savePermanentAdminSettings({
     timePerQuestion: safeTime,
     totalQuestions: safeCount,
@@ -574,37 +826,65 @@ export async function updateAdminSettings(
     { locallyModified: true }
   );
 
-  const res = await fetch('/api/admin/settings', {
-    method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${adminToken}`,
-    },
-    body: JSON.stringify({
-      defaultTimeSec: safeTime,
-      timerRule: settings.timerRule,
-      questionsPerStudent: safeCount,
-    }),
-  });
-  if (res.status === 401 || res.status === 403) {
-    throw new Error('ADMIN_UNAUTHORIZED');
+  // 2. Tulis langsung ke Firebase Firestore (settings/quizConfig)
+  let cloudSaved: QuizSettingsConfigDoc | null = null;
+  let cloudError: unknown = null;
+  try {
+    cloudSaved = await saveFirestoreQuizConfig(deckToSync);
+    latestCloudConfig = cloudSaved;
+  } catch (err) {
+    cloudError = err;
   }
-  if (!res.ok) {
-    throw new Error('Pengaturan tersimpan lokal permanen, namun gagal menyinkronkan ke server.');
+
+  // 3. Sinkronkan juga ke Express API
+  let serverDeck: NadiaQuizDeck | null = null;
+  try {
+    const res = await fetch('/api/admin/settings', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        defaultTimeSec: safeTime,
+        timerRule: settings.timerRule,
+        questionsPerStudent: safeCount,
+      }),
+    });
+    if (res.status === 401 || res.status === 403) {
+      throw new Error('ADMIN_UNAUTHORIZED');
+    }
+    if (res.ok) {
+      const data = (await res.json()) as { deck?: unknown };
+      if (data.deck) {
+        serverDeck = sanitizeNadiaQuizDeck(data.deck);
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message === 'ADMIN_UNAUTHORIZED') {
+      throw err;
+    }
   }
-  const data = (await res.json()) as { deck?: unknown };
-  const updatedDeck = data.deck ? sanitizeNadiaQuizDeck(data.deck) : createDefaultNadiaQuizDeck();
+
+  if (cloudError && !serverDeck) {
+    throw new Error(
+      'Pengaturan tersimpan lokal permanen, namun gagal menyinkronkan ke Firebase Firestore.'
+    );
+  }
+
+  const updatedDeck = cloudSaved?.deck ?? serverDeck ?? deckToSync;
   const syncedAtMs = Math.max(nowMs, updatedDeck.updatedAtMs || nowMs);
 
-  // Pertahankan kunci permanen dengan timestamp terbaru agar tidak pernah tertimpa nilai default 30
   savePermanentAdminSettings({
     timePerQuestion: updatedDeck.defaultTimeSec,
     totalQuestions: updatedDeck.questionsPerStudent,
     timerRule: updatedDeck.timerRule,
     savedAtMs: syncedAtMs,
   });
-  setAppData(deckToAppData(updatedDeck, false), { locallyModified: false });
-  return updatedDeck;
+  setAppData(deckToAppData({ ...updatedDeck, updatedAtMs: syncedAtMs }, false), {
+    locallyModified: false,
+  });
+  return { ...updatedDeck, updatedAtMs: syncedAtMs };
 }
 
 export async function fetchAdminParticipantsSnapshot(

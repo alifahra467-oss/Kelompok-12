@@ -406,6 +406,40 @@ export function resetAppDataToDefault(): AppDataState {
   return fresh;
 }
 
+export function applyCloudDeckToAppData(cloudDeck: NadiaQuizDeck): AppDataState {
+  const current = getAppData();
+  const cloudUpdatedAtMs =
+    typeof cloudDeck.updatedAtMs === 'number' && Number.isFinite(cloudDeck.updatedAtMs)
+      ? Math.round(cloudDeck.updatedAtMs)
+      : Date.now();
+
+  // Jika ada perubahan offline lokal yang lebih baru dan belum tersinkron, pertahankan dulu
+  if (current.locallyModified && current.updatedAtMs > cloudUpdatedAtMs) {
+    return current;
+  }
+
+  const next = deckToAppData(
+    {
+      ...cloudDeck,
+      updatedAtMs: cloudUpdatedAtMs,
+    },
+    false
+  );
+
+  savePermanentAdminSettings({
+    timePerQuestion: next.timePerQuestion,
+    totalQuestions: next.totalQuestions,
+    timerRule: next.timerRule,
+    savedAtMs: cloudUpdatedAtMs > 0 ? cloudUpdatedAtMs : Date.now(),
+  });
+
+  APP_DATA = next;
+  safeSave(APP_DATA_STORAGE_KEY, next);
+  safeSave(LEGACY_QUESTIONS_STORAGE_KEY, next.questions);
+  broadcastAppDataChanged(next);
+  return next;
+}
+
 export function buildExportDefaultAppDataCode(data: AppDataState = getAppData()): string {
   const payload = {
     timePerQuestion: Number(data.timePerQuestion),

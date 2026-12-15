@@ -45,6 +45,7 @@ import {
   deleteAdminParticipant,
   fetchAdminParticipantsSnapshot,
   loadQuizDeck,
+  subscribeCloudQuizConfig,
   updateAdminSettings,
   type AdminParticipantRecord,
   type QuestionOutcome,
@@ -280,6 +281,23 @@ const AdminDashboardContent: React.FC = () => {
   useEffect(() => {
     void loadAllData(false);
   }, [loadAllData]);
+
+  // Dengarkan pembaruan real-time dari Firestore (settings/quizConfig) jika Admin membuka di tab/perangkat lain
+  useEffect(() => {
+    const unsubscribe = subscribeCloudQuizConfig(({ deck: cloudDeck, updatedAtMs }) => {
+      if (updatedAtMs <= deckUpdatedAtRef.current) return;
+      setDeck(cloudDeck);
+      deckUpdatedAtRef.current = updatedAtMs;
+      if (!settingsDirtyRef.current) {
+        setTimerRule(cloudDeck.timerRule);
+        setDefaultTimeSec(cloudDeck.defaultTimeSec);
+        setCustomSecInput(String(cloudDeck.defaultTimeSec));
+        setQuestionsPerStudent(cloudDeck.questionsPerStudent);
+        setQuestionsCountInput(String(cloudDeck.questionsPerStudent));
+      }
+    });
+    return () => unsubscribe();
+  }, []);
 
   // Pembaruan langsung peserta + sinkronisasi otomatis revisi soal/pengaturan dari /editor
   useEffect(() => {
@@ -593,10 +611,10 @@ const AdminDashboardContent: React.FC = () => {
       setEditorSyncTick((t) => t + 1);
       showNotice(
         updated.timerRule === 'PER_QUESTION'
-          ? `Berhasil disimpan! Durasi tiap soal (${updated.questionsPerStudent} soal per mahasiswi).`
+          ? `Pengaturan berhasil disinkronkan ke semua peserta! Durasi tiap soal (${updated.questionsPerStudent} soal per mahasiswi).`
           : updated.defaultTimeSec === 0
-          ? `Berhasil disimpan! Tanpa batas waktu (${updated.questionsPerStudent} soal per mahasiswi).`
-          : `Berhasil disimpan! ${updated.defaultTimeSec} detik per soal (${updated.questionsPerStudent} soal per mahasiswi).`
+          ? `Pengaturan berhasil disinkronkan ke semua peserta! Tanpa batas waktu (${updated.questionsPerStudent} soal per mahasiswi).`
+          : `Pengaturan berhasil disinkronkan ke semua peserta! ${updated.defaultTimeSec} detik per soal (${updated.questionsPerStudent} soal per mahasiswi).`
       );
     } catch (err) {
       if (err instanceof Error && err.message === 'ADMIN_UNAUTHORIZED') {
@@ -616,7 +634,7 @@ const AdminDashboardContent: React.FC = () => {
             setSettingsDirty(false);
             setEditorSyncTick((t) => t + 1);
             showNotice(
-              `Berhasil disimpan! ${retried.defaultTimeSec} detik per soal (${retried.questionsPerStudent} soal per mahasiswi).`
+              `Pengaturan berhasil disinkronkan ke semua peserta! ${retried.defaultTimeSec} detik per soal (${retried.questionsPerStudent} soal per mahasiswi).`
             );
             return;
           } catch (retryErr) {

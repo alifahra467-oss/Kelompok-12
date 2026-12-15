@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ShieldCheck } from 'lucide-react';
 import { MidnightWatermark } from '../components/MidnightWatermark';
+import { getInitialPublicQuizConfig, subscribeCloudQuizConfig } from '../lib/quizStorage';
 
 interface GroupMember {
   name: string;
@@ -15,12 +16,22 @@ const KELOMPOK_12_MEMBERS: GroupMember[] = [
 ];
 
 export const HomePage: React.FC = () => {
+  const [liveConfig, setLiveConfig] = useState(() => getInitialPublicQuizConfig());
+
+  useEffect(() => {
+    const unsubscribe = subscribeCloudQuizConfig(({ config }) => {
+      setLiveConfig(config);
+    });
+    return () => unsubscribe();
+  }, []);
+
   return (
     <section
       className="relative min-h-[100dvh] w-full flex flex-col items-center justify-center px-5 py-10 sm:px-8 sm:py-12 text-center text-white overflow-x-hidden"
       style={{
         background: 'radial-gradient(circle at 50% 45%, #0e3a5e 0%, #07223a 60%, #041524 100%)',
       }}
+      data-live-quiz-count={liveConfig.questionsPerStudent}
     >
       <MidnightWatermark opacityClass="opacity-[0.12]" />
 

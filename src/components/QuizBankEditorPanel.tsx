@@ -37,6 +37,7 @@ import {
   resetStoredQuizQuestions,
   saveQuizDeck,
   saveStoredQuizQuestions,
+  subscribeCloudQuizConfig,
 } from '../lib/quizStorage';
 import { ExportAppDataCard } from './ExportAppDataCard';
 import { FloatingToast } from './FloatingToast';
@@ -165,10 +166,16 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
     };
   }, [adminToken, logoutAdmin, externalDeckSyncTick]);
 
-  // Sinkronisasi otomatis apabila pengaturan berubah dari tab Admin lain
+  // Sinkronisasi otomatis apabila pengaturan berubah dari tab/perangkat Admin lain (real-time Firestore + fallback)
   useEffect(() => {
     if (!adminToken || !deck) return;
     let active = true;
+
+    const unsubscribeCloud = subscribeCloudQuizConfig(({ deck: cloudDeck, updatedAtMs }) => {
+      if (!active || saving || headerDirty) return;
+      if (updatedAtMs <= deck.updatedAtMs) return;
+      syncLocalControls(cloudDeck);
+    });
 
     const checkServerDeck = async () => {
       if (saving || headerDirty) return;
@@ -187,10 +194,11 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
 
     const timer = window.setInterval(() => {
       void checkServerDeck();
-    }, 6000);
+    }, 8000);
 
     return () => {
       active = false;
+      unsubscribeCloud();
       window.clearInterval(timer);
     };
   }, [adminToken, deck, saving, headerDirty]);
@@ -239,7 +247,7 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
       syncLocalControls(res.deck);
       setHeaderDirty(false);
       onDeckSaved?.(res.deck);
-      showFeedback(`Berhasil disimpan! ${successMessage}`);
+      showFeedback(`Pengaturan berhasil disinkronkan ke semua peserta! ${successMessage}`);
       return true;
     } catch (err) {
       if (err instanceof Error && err.message === 'ADMIN_UNAUTHORIZED') {
@@ -250,7 +258,7 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
             syncLocalControls(retried.deck);
             setHeaderDirty(false);
             onDeckSaved?.(retried.deck);
-            showFeedback(`Berhasil disimpan! ${successMessage}`);
+            showFeedback(`Pengaturan berhasil disinkronkan ke semua peserta! ${successMessage}`);
             return true;
           } catch (retryErr) {
             if (retryErr instanceof Error && retryErr.message === 'ADMIN_UNAUTHORIZED') {
@@ -498,7 +506,7 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
       setPendingDeleteIndex(null);
       onDeckSaved?.(restored);
       showFeedback(
-        `Berhasil disimpan! Bank soal direset ke ${restored.questions.length} soal bawaan Ulumul Qur’an II.`
+        `Pengaturan berhasil disinkronkan ke semua peserta! Bank soal direset ke ${restored.questions.length} soal bawaan Ulumul Qur’an II.`
       );
     } catch (err) {
       if (err instanceof Error && err.message === 'ADMIN_UNAUTHORIZED') {
