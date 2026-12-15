@@ -55,3 +55,120 @@
 .animate-avatar-float {
   animation: avatarFloat 3.6s ease-in-out infinite;
 }
+
+@keyframes quizConfettiBurst {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate3d(0px, 0px, 0) rotate(0deg) scale(1);
+  }
+  25% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate3d(var(--cx-mid, 40px), var(--cy-mid, -90px), 0) rotate(calc(var(--c-rot, 180deg) * 0.45)) scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate3d(var(--cx-end, 80px), var(--cy-end, 160px), 0) rotate(var(--c-rot, 360deg)) scale(0.75);
+  }
+}
+
+@keyframes quizFloatScore {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.85);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(-6px) scale(1.08);
+  }
+  80% {
+    opacity: 1;
+    transform: translateY(-34px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-48px) scale(0.95);
+  }
+}
+
+@keyframes quizOptionShake {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  15% {
+    transform: translateX(-7px);
+  }
+  30% {
+    transform: translateX(7px);
+  }
+  45% {
+    transform: translateX(-5px);
+  }
+  60% {
+    transform: translateX(5px);
+  }
+  75% {
+    transform: translateX(-3px);
+  }
+}
+
+@keyframes quizStreakPop {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(1.14);
+  }
+  70% {
+    transform: scale(0.97);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes quizReactionPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.86) translateY(8px);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.04) translateY(-2px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-quiz-confetti {
+  animation: quizConfettiBurst var(--c-dur, 1.35s) cubic-bezier(0.18, 0.72, 0.35, 1) var(--c-delay, 0s) forwards;
+}
+
+.animate-quiz-float-score {
+  animation: quizFloatScore 1.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-quiz-shake {
+  animation: quizOptionShake 0.48s ease-in-out;
+}
+
+.animate-quiz-streak-pop {
+  animation: quizStreakPop 0.55s ease-out;
+}
+
+.animate-quiz-reaction-pop {
+  animation: quizReactionPop 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-avatar-float,
+  .animate-quiz-confetti,
+  .animate-quiz-float-score,
+  .animate-quiz-shake,
+  .animate-quiz-streak-pop,
+  .animate-quiz-reaction-pop {
+    animation: none !important;
+  }
+}
+

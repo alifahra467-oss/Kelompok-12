@@ -27,6 +27,10 @@ import { ArabicText } from '../components/ArabicText';
 import { MidnightWatermark } from '../components/MidnightWatermark';
 import { computeMuslimahAvatarId, MuslimahAvatar } from '../components/MuslimahAvatar';
 import {
+  QuizFeedbackEffects,
+  type QuizReactionState,
+} from '../components/QuizFeedbackEffects';
+import {
   APP_DATA_CHANGED_EVENT,
   APP_DATA_STORAGE_KEY,
   getAppData,
@@ -196,10 +200,99 @@ export const QuizPlayPage: React.FC = () => {
   const [remainingByQid, setRemainingByQid] = useState<Record<string, number>>({});
   const [openExplanationMap, setOpenExplanationMap] = useState<Record<string, boolean>>({});
 
+  // Efek gamifikasi & umpan balik instan ala Quizizz
+  const [reaction, setReaction] = useState<QuizReactionState | null>(null);
+  const [floatingScore, setFloatingScore] = useState<{
+    id: number;
+    earned: number;
+    bonus: number;
+  } | null>(null);
+  const [streakAnimKey, setStreakAnimKey] = useState<number>(0);
+  const [shakeOptionKey, setShakeOptionKey] = useState<string | null>(null);
+  const reactionTimerRef = useRef<number | null>(null);
+  const floatScoreTimerRef = useRef<number | null>(null);
+  const shakeTimerRef = useRef<number | null>(null);
+
   const sessionRef = useRef<RegisteredParticipantSession | null>(null);
   sessionRef.current = session;
   const answersRef = useRef<Record<string, AnswerRecord>>({});
   answersRef.current = answers;
+
+  const dismissReaction = () => {
+    if (reactionTimerRef.current) window.clearTimeout(reactionTimerRef.current);
+    setReaction(null);
+  };
+
+  const clearFeedbackVisuals = () => {
+    if (reactionTimerRef.current) window.clearTimeout(reactionTimerRef.current);
+    if (floatScoreTimerRef.current) window.clearTimeout(floatScoreTimerRef.current);
+    if (shakeTimerRef.current) window.clearTimeout(shakeTimerRef.current);
+    setReaction(null);
+    setFloatingScore(null);
+    setShakeOptionKey(null);
+  };
+
+  const triggerQuizReaction = (params: {
+    kind: 'correct' | 'wrong' | 'timeout';
+    earnedPoints?: number;
+    speedBonus?: number;
+    streakCount?: number;
+    shakeKey?: string | null;
+  }) => {
+    const id = Date.now() + Math.floor(Math.random() * 1000);
+    const earnedPoints = params.earnedPoints ?? 0;
+    const speedBonus = params.speedBonus ?? 0;
+    const streakCount = params.streakCount ?? 0;
+
+    let message = '';
+    if (params.kind === 'correct') {
+      const correctPool = [
+        'MasyaAllah, Tepat Sekali! 🔥',
+        `Luar Biasa! +${earnedPoints} Poin ✨`,
+        'Hebat, Pertahankan Streak-mu! 🚀',
+        'Jenius! Jawaban Benar! 🎯',
+      ];
+      message = correctPool[Math.floor(Math.random() * correctPool.length)];
+    } else if (params.kind === 'wrong') {
+      const wrongPool = [
+        'Kurang Tepat, Tetap Semangat! 💪',
+        'Hampir Benar! Cek Penjelasannya ya 📖',
+      ];
+      message = wrongPool[Math.floor(Math.random() * wrongPool.length)];
+    } else {
+      message = 'Waktu Habis! Cek Penjelasannya ya 📖';
+    }
+
+    if (reactionTimerRef.current) window.clearTimeout(reactionTimerRef.current);
+    setReaction({
+      id,
+      kind: params.kind,
+      message,
+      earnedPoints,
+      speedBonus,
+      streakCount,
+    });
+    reactionTimerRef.current = window.setTimeout(() => {
+      setReaction((curr) => (curr?.id === id ? null : curr));
+    }, 1500);
+
+    if (params.kind === 'correct' && earnedPoints > 0) {
+      if (floatScoreTimerRef.current) window.clearTimeout(floatScoreTimerRef.current);
+      setFloatingScore({ id, earned: earnedPoints, bonus: speedBonus });
+      setStreakAnimKey((k) => k + 1);
+      floatScoreTimerRef.current = window.setTimeout(() => {
+        setFloatingScore((curr) => (curr?.id === id ? null : curr));
+      }, 1500);
+    }
+
+    if (params.shakeKey) {
+      if (shakeTimerRef.current) window.clearTimeout(shakeTimerRef.current);
+      setShakeOptionKey(params.shakeKey);
+      shakeTimerRef.current = window.setTimeout(() => {
+        setShakeOptionKey(null);
+      }, 600);
+    }
+  };
 
   // Lindungi input nama / progres kuis aktif dari auto-reload versi web
   const shouldBlockAutoReload = phase !== 'ENTRY' || nameInput.trim().length > 0;
@@ -467,6 +560,7 @@ export const QuizPlayPage: React.FC = () => {
     if (soundEnabled) {
       playTimeoutSound();
     }
+    triggerQuizReaction({ kind: 'timeout' });
     if (activeQuestion.explanationMode === 'AUTO_AFTER_ANSWER') {
       setOpenExplanationMap((prev) => ({ ...prev, [qid]: true }));
     }
@@ -562,6 +656,7 @@ export const QuizPlayPage: React.FC = () => {
       setAnswers({});
       setRemainingByQid(initialRemaining);
       setOpenExplanationMap({});
+      clearFeedbackVisuals();
       setCurrentIdx(0);
       setPhase('PLAYING');
     } catch (err) {
@@ -629,12 +724,21 @@ export const QuizPlayPage: React.FC = () => {
       }
     }
 
+    triggerQuizReaction({
+      kind: isCorrect ? 'correct' : 'wrong',
+      earnedPoints,
+      speedBonus,
+      streakCount: summary.currentStreak,
+      shakeKey: isCorrect ? null : `${q.id}:${optIdx}`,
+    });
+
     if (q.explanationMode === 'AUTO_AFTER_ANSWER') {
       setOpenExplanationMap((prev) => ({ ...prev, [q.id]: true }));
     }
   };
 
   const handleFinishQuiz = () => {
+    clearFeedbackVisuals();
     if (session) {
       const summary = computeAnswerSummary(session.questions, answers);
       void syncStudentProgress(session.participantId, session.studentToken, {
@@ -657,6 +761,7 @@ export const QuizPlayPage: React.FC = () => {
   };
 
   const handleNewParticipant = () => {
+    clearFeedbackVisuals();
     lastWarningKeyRef.current = '';
     elapsedMsByQidRef.current = {};
     activeVisitRef.current = null;
@@ -673,10 +778,16 @@ export const QuizPlayPage: React.FC = () => {
     void fetchPublicQuizConfig().then((fresh) => setConfig(fresh));
   };
 
+  const handleNavigateQuestion = (nextIdx: number) => {
+    clearFeedbackVisuals();
+    setCurrentIdx(nextIdx);
+  };
+
   const isExplanationVisibleFor = (q: NadiaQuizQuestion): boolean => {
     if (q.explanationMode === 'HIDDEN') return false;
+    if (!answers[q.id]) return false;
     if (openExplanationMap[q.id]) return true;
-    if (q.explanationMode === 'AUTO_AFTER_ANSWER' && Boolean(answers[q.id])) {
+    if (q.explanationMode === 'AUTO_AFTER_ANSWER') {
       return true;
     }
     return false;
@@ -898,7 +1009,14 @@ export const QuizPlayPage: React.FC = () => {
                 </div>
 
                 {/* Streak Meter khas Quizizz */}
-                <div className="hidden md:flex items-center gap-2.5 h-10 px-3.5 rounded-xl bg-white/[0.08] border border-white/15 min-w-[180px]">
+                <div
+                  key={`streak-pill-${streakAnimKey}`}
+                  className={`hidden md:flex items-center gap-2.5 h-10 px-3.5 rounded-xl bg-white/[0.08] border min-w-[180px] transition-colors ${
+                    stats.currentStreak > 0
+                      ? 'border-[#e5b94c]/55'
+                      : 'border-white/15'
+                  } ${streakAnimKey > 0 && stats.currentStreak > 0 ? 'animate-quiz-streak-pop' : ''}`}
+                >
                   <span className="text-xs font-bold text-[#9ad2ff]">Streak</span>
                   <div className="flex-1 grid grid-cols-3 gap-1">
                     {[1, 2, 3].map((step) => (
@@ -911,7 +1029,11 @@ export const QuizPlayPage: React.FC = () => {
                     ))}
                   </div>
                   <span className="inline-flex items-center gap-1 text-xs font-extrabold text-[#f3cf73] tabular-nums">
-                    <Flame className="w-3.5 h-3.5" />
+                    <Flame
+                      className={`w-3.5 h-3.5 ${
+                        stats.currentStreak > 0 ? 'fill-current text-amber-400' : ''
+                      }`}
+                    />
                     {stats.currentStreak}
                   </span>
                 </div>
@@ -985,6 +1107,9 @@ export const QuizPlayPage: React.FC = () => {
             )}
           </header>
 
+          {/* Efek Confetti & Popup Reaksi Instan Quizizz */}
+          <QuizFeedbackEffects reaction={reaction} onDismiss={dismissReaction} />
+
           {/* Panggung Utama Quizizz */}
           <main className="relative z-10 flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-6 py-4 sm:py-6 flex flex-col justify-between gap-4">
             {syncNotice && (
@@ -995,9 +1120,19 @@ export const QuizPlayPage: React.FC = () => {
 
             {/* Kotak Pertanyaan */}
             <div
-              className="rounded-[20px] border border-[#7cc4ff]/22 px-5 py-6 sm:px-9 sm:py-8 shadow-[0_18px_45px_rgba(0,0,0,0.35)] backdrop-blur-[14px] space-y-4 flex flex-col justify-between"
+              className="relative rounded-[20px] border border-[#7cc4ff]/22 px-5 py-6 sm:px-9 sm:py-8 shadow-[0_18px_45px_rgba(0,0,0,0.35)] backdrop-blur-[14px] space-y-4 flex flex-col justify-between"
               style={{ backgroundColor: 'rgba(7, 34, 58, 0.84)' }}
             >
+              {floatingScore && (
+                <div
+                  key={`float-${floatingScore.id}`}
+                  aria-hidden="true"
+                  className="animate-quiz-float-score pointer-events-none absolute top-3 right-5 z-20 rounded-xl border border-emerald-300/75 bg-emerald-500/95 px-3.5 py-1.5 text-xs sm:text-sm font-extrabold text-[#041524] shadow-[0_10px_24px_rgba(16,185,129,0.45)] tabular-nums"
+                >
+                  +{floatingScore.earned}
+                  {floatingScore.bonus > 0 ? ` (+${floatingScore.bonus} Bonus Cepat)` : ''}
+                </div>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
                 <div className="flex flex-wrap items-center gap-2 text-xs sm:text-[13px]">
                   <span className="font-extrabold text-[#f3cf73] tracking-wide">
@@ -1077,16 +1212,24 @@ export const QuizPlayPage: React.FC = () => {
                 const isCorrectOpt = optIdx === activeQuestion.correctIndex;
                 const isPickedOpt =
                   isQuestionResolved && activeRecord?.selectedIdx === optIdx;
+                const isShaking = shakeOptionKey === `${activeQuestion.id}:${optIdx}`;
 
                 let opacityClass = 'opacity-100';
                 let ringClass = '';
+                let cardBg = palette.bg;
+                let cardBorder = palette.border;
+
                 if (isQuestionResolved) {
                   if (isCorrectOpt) {
-                    opacityClass = 'opacity-100 scale-[1.01]';
-                    ringClass = 'ring-3 ring-emerald-300 shadow-[0_12px_30px_rgba(16,185,129,0.35)]';
+                    opacityClass = 'opacity-100 scale-[1.015]';
+                    ringClass = 'ring-4 ring-emerald-300 shadow-[0_14px_34px_rgba(16,185,129,0.45)]';
+                    cardBg = '#059669';
+                    cardBorder = '#6ee7b7';
                   } else if (isPickedOpt) {
-                    opacityClass = 'opacity-95';
-                    ringClass = 'ring-3 ring-rose-300';
+                    opacityClass = 'opacity-100';
+                    ringClass = 'ring-4 ring-rose-300 shadow-[0_12px_28px_rgba(244,63,94,0.4)]';
+                    cardBg = '#be123c';
+                    cardBorder = '#fda4af';
                   } else {
                     opacityClass = 'opacity-35';
                   }
@@ -1099,22 +1242,32 @@ export const QuizPlayPage: React.FC = () => {
                     disabled={isQuestionResolved}
                     onClick={() => handleSelectOption(activeQuestion, optIdx)}
                     className={`relative rounded-[16px] border-2 p-4 sm:p-5 min-h-[120px] sm:min-h-[168px] flex flex-col justify-between text-left transition-all duration-150 ${
+                      isShaking ? 'animate-quiz-shake' : ''
+                    } ${
                       isQuestionResolved
                         ? `${opacityClass} ${ringClass} cursor-default`
                         : 'hover:-translate-y-0.5 hover:brightness-110 active:translate-y-0 cursor-pointer'
                     }`}
                     style={{
-                      backgroundColor: palette.bg,
-                      borderColor: palette.border,
+                      backgroundColor: cardBg,
+                      borderColor: cardBorder,
                     }}
                   >
                     <div className="w-full flex items-center justify-between gap-2 mb-2.5">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-white/80">
-                        {isQuestionResolved && isCorrectOpt
-                          ? 'Benar'
-                          : isQuestionResolved && isPickedOpt
-                          ? 'Pilihan Anda'
-                          : `Opsi ${String.fromCharCode(65 + optIdx)}`}
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-white/90">
+                        {isQuestionResolved && isCorrectOpt ? (
+                          <>
+                            <CheckCircle2 className="w-4 h-4 text-emerald-100 shrink-0" />
+                            <span>Benar</span>
+                          </>
+                        ) : isQuestionResolved && isPickedOpt ? (
+                          <>
+                            <XCircle className="w-4 h-4 text-rose-100 shrink-0" />
+                            <span>Pilihan Anda</span>
+                          </>
+                        ) : (
+                          <span>Opsi {String.fromCharCode(65 + optIdx)}</span>
+                        )}
                       </span>
                       <span
                         className="w-6 h-6 rounded-md border border-white/30 flex items-center justify-center text-xs font-extrabold text-white tabular-nums shrink-0"
@@ -1216,15 +1369,26 @@ export const QuizPlayPage: React.FC = () => {
                 {activeQuestion.explanationMode !== 'HIDDEN' && (
                   <button
                     type="button"
-                    onClick={() =>
+                    disabled={!isQuestionResolved}
+                    onClick={() => {
+                      if (!isQuestionResolved) return;
                       setOpenExplanationMap((prev) => ({
                         ...prev,
                         [activeQuestion.id]: !isExplanationVisibleFor(activeQuestion),
-                      }))
+                      }));
+                    }}
+                    title={
+                      isQuestionResolved
+                        ? 'Buka atau tutup penjelasan soal ini'
+                        : 'Jawab pertanyaan terlebih dahulu untuk membuka penjelasan'
                     }
-                    className="h-10 px-3.5 rounded-xl border border-[#e5b94c]/45 bg-[#e5b94c]/12 text-[#f3cf73] hover:bg-[#e5b94c]/22 text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                    className={`h-10 px-3.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                      !isQuestionResolved
+                        ? 'border-white/15 bg-white/[0.04] text-white/45 opacity-45 cursor-not-allowed'
+                        : 'border-[#e5b94c]/45 bg-[#e5b94c]/12 text-[#f3cf73] hover:bg-[#e5b94c]/22 cursor-pointer'
+                    }`}
                   >
-                    {isExplanationVisibleFor(activeQuestion) ? (
+                    {isQuestionResolved && isExplanationVisibleFor(activeQuestion) ? (
                       <>
                         <EyeOff className="w-3.5 h-3.5" />
                         <span>Tutup Penjelasan</span>
@@ -1243,7 +1407,7 @@ export const QuizPlayPage: React.FC = () => {
                 <button
                   type="button"
                   disabled={currentIdx === 0}
-                  onClick={() => setCurrentIdx((i) => Math.max(0, i - 1))}
+                  onClick={() => handleNavigateQuestion(Math.max(0, currentIdx - 1))}
                   className="h-10 px-3.5 rounded-xl border border-[#7cc4ff]/30 text-xs font-bold text-[#9ad2ff] hover:bg-white/[0.08] disabled:opacity-35 inline-flex items-center gap-1"
                 >
                   <ChevronLeft className="w-4 h-4" />
@@ -1253,8 +1417,10 @@ export const QuizPlayPage: React.FC = () => {
                 {currentIdx < questions.length - 1 ? (
                   <button
                     type="button"
-                    onClick={() => setCurrentIdx((i) => Math.min(questions.length - 1, i + 1))}
-                    className="h-10 px-4 rounded-xl font-extrabold text-xs text-[#041524] inline-flex items-center gap-1 hover:brightness-105"
+                    onClick={() =>
+                      handleNavigateQuestion(Math.min(questions.length - 1, currentIdx + 1))
+                    }
+                    className="h-10 px-4 rounded-xl font-extrabold text-xs text-[#041524] inline-flex items-center gap-1 hover:brightness-105 cursor-pointer"
                     style={{
                       background: 'linear-gradient(135deg, #f3cf73 0%, #e5b94c 100%)',
                     }}
@@ -1266,19 +1432,19 @@ export const QuizPlayPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleFinishQuiz}
-                    className="h-10 px-4 rounded-xl font-extrabold text-xs text-[#041524] inline-flex items-center gap-1.5 hover:brightness-105"
+                    className="h-10 px-4 rounded-xl font-extrabold text-xs text-[#041524] inline-flex items-center gap-1.5 hover:brightness-105 cursor-pointer"
                     style={{
                       background: 'linear-gradient(135deg, #f3cf73 0%, #e5b94c 100%)',
                     }}
                   >
                     <Trophy className="w-3.5 h-3.5" />
-                    <span>Selesai &amp; Hasil</span>
+                    <span>Selesai &amp; Lihat Ringkasan</span>
                   </button>
                 )}
               </div>
             </div>
 
-            {/* Strip Nomor Soal 1–15 */}
+            {/* Strip Nomor Soal */}
             <div className="flex flex-wrap items-center justify-center gap-1.5 pb-2">
               {questions.map((q, idx) => {
                 const rec = answers[q.id];
@@ -1297,7 +1463,7 @@ export const QuizPlayPage: React.FC = () => {
                   <button
                     key={q.id}
                     type="button"
-                    onClick={() => setCurrentIdx(idx)}
+                    onClick={() => handleNavigateQuestion(idx)}
                     className={`min-w-[34px] h-[34px] px-2 rounded-lg border text-xs font-bold tabular-nums transition-colors ${cls}`}
                   >
                     {idx + 1}
@@ -1305,13 +1471,15 @@ export const QuizPlayPage: React.FC = () => {
                 );
               })}
 
-              <button
-                type="button"
-                onClick={handleFinishQuiz}
-                className="ml-2 h-[34px] px-3 rounded-lg border border-[#7cc4ff]/30 text-xs font-semibold text-[#9ad2ff] hover:text-white hover:bg-white/[0.08]"
-              >
-                Lihat Ringkasan
-              </button>
+              {currentIdx === questions.length - 1 && (
+                <button
+                  type="button"
+                  onClick={handleFinishQuiz}
+                  className="ml-2 h-[34px] px-3 rounded-lg border border-[#e5b94c]/55 bg-[#e5b94c]/15 text-xs font-bold text-[#f3cf73] hover:bg-[#e5b94c]/25 cursor-pointer"
+                >
+                  Lihat Ringkasan
+                </button>
+              )}
             </div>
           </main>
         </>
