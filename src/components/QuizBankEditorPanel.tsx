@@ -1,15 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  BookOpen,
   Check,
   Clock,
-  Copy,
   ListOrdered,
+  Pencil,
   Plus,
   RotateCcw,
   Save,
+  Search,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useAdminAuth } from '../context/AdminAuthContext';
 import { setAutoReloadBlocked } from '../lib/appVersion';
@@ -25,7 +28,9 @@ import {
   fetchPublicQuizConfig,
   loadQuizDeck,
   resetQuizDeckToDefault,
+  resetStoredQuizQuestions,
   saveQuizDeck,
+  saveStoredQuizQuestions,
 } from '../lib/quizStorage';
 
 interface QuizBankEditorPanelProps {
@@ -33,40 +38,85 @@ interface QuizBankEditorPanelProps {
   externalDeckSyncTick?: number;
 }
 
+interface QuestionFormState {
+  topic: string;
+  questionText: string;
+  optionA: string;
+  optionB: string;
+  optionC: string;
+  optionD: string;
+  correctIndex: number; // 0 = A, 1 = B, 2 = C, 3 = D
+  explanation: string;
+  explanationMode: ExplanationDisplayMode;
+  timeLimitSec: number;
+  points: number;
+}
+
+const OPTION_LETTERS = ['A', 'B', 'C', 'D'] as const;
+
+function createEmptyFormState(defaultTimeSec = 30): QuestionFormState {
+  return {
+    topic: 'Ulumul Qur’an II',
+    questionText: '',
+    optionA: '',
+    optionB: '',
+    optionC: '',
+    optionD: '',
+    correctIndex: 0,
+    explanation: '',
+    explanationMode: 'TOGGLE',
+    timeLimitSec: defaultTimeSec,
+    points: 100,
+  };
+}
+
 export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
   onDeckSaved,
   externalDeckSyncTick = 0,
 }) => {
   const { adminToken, logoutAdmin } = useAdminAuth();
+  const formSectionRef = useRef<HTMLFormElement | null>(null);
 
   const [deck, setDeck] = useState<NadiaQuizDeck | null>(null);
-  const [selectedId, setSelectedId] = useState<string>('');
   const [loading, setLoading] = useState(true);
-  const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
-  const [serverUpdatePending, setServerUpdatePending] = useState(false);
+  const [pendingDeleteIndex, setPendingDeleteIndex] = useState<number | null>(null);
+  const [searchTerm, setSearchTerm] = useState('');
 
+  // State Form Tambah & Edit Soal (Indeks null = Tambah Baru, angka >= 0 = Edit Soal pada indeks tsb)
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [formState, setFormState] = useState<QuestionFormState>(() =>
+    createEmptyFormState(30)
+  );
+  const [formTimeInput, setFormTimeInput] = useState<string>('30');
+
+  // Pengaturan Header Bank Soal
+  const [headerDirty, setHeaderDirty] = useState(false);
   const [globalTimeInput, setGlobalTimeInput] = useState<string>('30');
   const [questionsCountInput, setQuestionsCountInput] = useState<string>('15');
-  const [questionTimeInput, setQuestionTimeInput] = useState<string>('30');
+
+  const isFormDirty =
+    editingIndex !== null ||
+    formState.questionText.trim().length > 0 ||
+    formState.optionA.trim().length > 0 ||
+    formState.optionB.trim().length > 0 ||
+    formState.optionC.trim().length > 0 ||
+    formState.optionD.trim().length > 0 ||
+    formState.explanation.trim().length > 0;
 
   useEffect(() => {
-    setAutoReloadBlocked(dirty);
+    setAutoReloadBlocked(headerDirty || isFormDirty);
     return () => setAutoReloadBlocked(false);
-  }, [dirty]);
+  }, [headerDirty, isFormDirty]);
 
-  const applyLoadedDeck = (loaded: NadiaQuizDeck, preserveSelection = false) => {
+  const syncLocalControls = (loaded: NadiaQuizDeck) => {
     setDeck(loaded);
     setGlobalTimeInput(String(loaded.defaultTimeSec));
     setQuestionsCountInput(String(loaded.questionsPerStudent));
-    setSelectedId((curr) =>
-      preserveSelection && loaded.questions.some((q) => q.id === curr)
-        ? curr
-        : loaded.questions[0]?.id ?? ''
-    );
+    saveStoredQuizQuestions(loaded.questions);
   };
 
   useEffect(() => {
@@ -75,7 +125,11 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
     void loadQuizDeck(adminToken)
       .then((loaded) => {
         if (!active) return;
-        applyLoadedDeck(loaded, false);
+        syncLocalControls(loaded);
+        if (editingIndex === null) {
+          setFormState(createEmptyFormState(loaded.defaultTimeSec));
+          setFormTimeInput(String(loaded.defaultTimeSec));
+        }
         setLoading(false);
       })
       .catch((err) => {
@@ -92,32 +146,23 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
     };
   }, [adminToken, logoutAdmin, externalDeckSyncTick]);
 
-  // Pantau pembaruan bank soal dari server (misal pengaturan waktu dari tab Admin lain)
+  // Sinkronisasi otomatis apabila pengaturan berubah dari tab Admin lain
   useEffect(() => {
     if (!adminToken || !deck) return;
     let active = true;
 
     const checkServerDeck = async () => {
-      if (saving) return;
+      if (saving || headerDirty) return;
       const fresh = await fetchPublicQuizConfig();
       if (!active || !fresh.deckUpdatedAtMs) return;
       if (fresh.deckUpdatedAtMs <= deck.updatedAtMs) return;
 
-      if (!dirty) {
-        try {
-          const reloaded = await loadQuizDeck(adminToken);
-          if (!active) return;
-          applyLoadedDeck(reloaded, true);
-          setServerUpdatePending(false);
-          setNotice('Bank soal otomatis diperbarui ke versi terbaru dari server.');
-          window.setTimeout(() => {
-            if (active) setNotice(null);
-          }, 3500);
-        } catch {
-          // Non-blocking
-        }
-      } else {
-        setServerUpdatePending(true);
+      try {
+        const reloaded = await loadQuizDeck(adminToken);
+        if (!active) return;
+        syncLocalControls(reloaded);
+      } catch {
+        // Non-blocking
       }
     };
 
@@ -125,197 +170,234 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
       void checkServerDeck();
     }, 6000);
 
-    const handleWake = () => {
-      if (document.visibilityState === 'visible') {
-        void checkServerDeck();
-      }
-    };
-    window.addEventListener('focus', handleWake);
-    document.addEventListener('visibilitychange', handleWake);
-
     return () => {
       active = false;
       window.clearInterval(timer);
-      window.removeEventListener('focus', handleWake);
-      document.removeEventListener('visibilitychange', handleWake);
     };
-  }, [adminToken, deck, dirty, saving]);
-
-  const selectedIndex = deck
-    ? deck.questions.findIndex((q) => q.id === selectedId)
-    : -1;
-  const activeQuestion: NadiaQuizQuestion | null =
-    deck && selectedIndex >= 0 ? deck.questions[selectedIndex] : null;
-
-  useEffect(() => {
-    if (activeQuestion) {
-      setQuestionTimeInput(String(activeQuestion.timeLimitSec));
-    }
-  }, [activeQuestion?.id, activeQuestion?.timeLimitSec]);
+  }, [adminToken, deck, saving, headerDirty]);
 
   const showFeedback = (msg: string) => {
     setNotice(msg);
     setErrorMsg(null);
-    window.setTimeout(() => setNotice(null), 4000);
+    window.setTimeout(() => setNotice(null), 4500);
   };
 
-  const updateDeck = (updater: (prev: NadiaQuizDeck) => NadiaQuizDeck) => {
-    setDeck((prev) => {
-      if (!prev) return prev;
-      return updater(prev);
-    });
-    setDirty(true);
+  const resetFormToCreateMode = (defaultSec: number) => {
+    setEditingIndex(null);
+    setFormState(createEmptyFormState(defaultSec));
+    setFormTimeInput(String(defaultSec));
   };
 
-  const updateQuestion = (
-    questionId: string,
-    patch: Partial<NadiaQuizQuestion>
-  ) => {
-    updateDeck((prev) => ({
-      ...prev,
-      questions: prev.questions.map((q) =>
-        q.id === questionId ? { ...q, ...patch } : q
-      ),
-    }));
-  };
-
-  const handleSaveAll = async () => {
-    if (!deck || !adminToken) return;
+  const persistDeckChanges = async (
+    nextDeck: NadiaQuizDeck,
+    successMessage: string
+  ): Promise<boolean> => {
+    if (!adminToken) return false;
     setSaving(true);
     setErrorMsg(null);
+    saveStoredQuizQuestions(nextDeck.questions);
+
     try {
-      const res = await saveQuizDeck(deck, adminToken);
-      applyLoadedDeck(res.deck, true);
-      setDirty(false);
-      setServerUpdatePending(false);
+      const res = await saveQuizDeck(nextDeck, adminToken);
+      syncLocalControls(res.deck);
+      setHeaderDirty(false);
       onDeckSaved?.(res.deck);
-      const timerLabel =
-        res.deck.timerRule === 'PER_QUESTION'
-          ? 'sesuai waktu tiap soal'
-          : res.deck.defaultTimeSec === 0
-          ? 'tanpa batas waktu'
-          : `${res.deck.defaultTimeSec} detik/soal`;
-      showFeedback(
-        `Tersimpan & langsung berlaku untuk mahasiswi: ${res.deck.questionsPerStudent} soal aktif (dari ${res.deck.questions.length} bank soal), waktu ${timerLabel}.`
-      );
+      showFeedback(successMessage);
+      return true;
     } catch (err) {
       if (err instanceof Error && err.message === 'ADMIN_UNAUTHORIZED') {
         logoutAdmin();
-        return;
+        return false;
       }
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan perubahan.');
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan perubahan soal.');
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
-  const handleAddQuestion = () => {
+  const handleSaveHeaderSettings = async () => {
     if (!deck) return;
-    const newId = `custom_q_${Date.now()}`;
-    const newQuestion: NadiaQuizQuestion = {
-      id: newId,
-      topic: activeQuestion?.topic || 'Ulumul Qur’an II',
-      questionText: '',
-      options: ['', '', '', ''],
-      correctIndex: 0,
-      explanation: '',
-      explanationMode: 'TOGGLE',
-      points: 100,
-      timeLimitSec: deck.defaultTimeSec ?? 30,
+    const clampedCount = Math.max(
+      1,
+      Math.min(deck.questions.length, deck.questionsPerStudent)
+    );
+    const nextDeck: NadiaQuizDeck = {
+      ...deck,
+      questionsPerStudent: clampedCount,
     };
+    const timerLabel =
+      nextDeck.timerRule === 'PER_QUESTION'
+        ? 'sesuai waktu tiap soal'
+        : nextDeck.defaultTimeSec === 0
+        ? 'tanpa batas waktu'
+        : `${nextDeck.defaultTimeSec} detik/soal`;
 
-    const insertAt = Math.min(deck.questionsPerStudent, deck.questions.length);
-    const nextCount = Math.min(deck.questions.length + 1, deck.questionsPerStudent + 1);
-
-    updateDeck((prev) => {
-      const nextQuestions = [...prev.questions];
-      nextQuestions.splice(insertAt, 0, newQuestion);
-      return {
-        ...prev,
-        questionsPerStudent: nextCount,
-        questions: nextQuestions,
-      };
-    });
-    setQuestionsCountInput(String(nextCount));
-    setSelectedId(newId);
-    showFeedback(
-      `Pertanyaan baru ditambahkan sebagai Soal #${insertAt + 1} (langsung masuk paket aktif mahasiswi). Isi soal & penjelasan lalu klik Simpan Perubahan.`
+    await persistDeckChanges(
+      nextDeck,
+      `Pengaturan diterapkan ke mahasiswi: ${clampedCount} soal aktif (maks ${nextDeck.questions.length} soal), waktu ${timerLabel}.`
     );
   };
 
-  const handleDuplicateQuestion = (q: NadiaQuizQuestion) => {
+  const handleSubmitQuestionForm = async (e: React.FormEvent) => {
+    e.preventDefault();
     if (!deck) return;
-    const dupId = `dup_q_${Date.now()}`;
-    const clone: NadiaQuizQuestion = {
-      ...q,
-      id: dupId,
-      options: [...q.options],
-    };
-    const idx = deck.questions.findIndex((item) => item.id === q.id);
-    const insertedInActive = idx < deck.questionsPerStudent;
-    const nextCount = insertedInActive
-      ? Math.min(deck.questions.length + 1, deck.questionsPerStudent + 1)
-      : deck.questionsPerStudent;
 
-    updateDeck((prev) => {
-      const pos = prev.questions.findIndex((item) => item.id === q.id);
-      const next = [...prev.questions];
-      next.splice(pos + 1, 0, clone);
-      return {
-        ...prev,
-        questionsPerStudent: nextCount,
-        questions: next,
-      };
-    });
-    setQuestionsCountInput(String(nextCount));
-    setSelectedId(dupId);
-  };
+    const cleanQuestion = formState.questionText.trim();
+    const cleanA = formState.optionA.trim();
+    const cleanB = formState.optionB.trim();
+    const cleanC = formState.optionC.trim();
+    const cleanD = formState.optionD.trim();
 
-  const handleDeleteQuestion = (questionId: string) => {
-    if (!deck || deck.questions.length <= 1) {
-      showFeedback('Minimal harus ada 1 pertanyaan.');
+    if (!cleanQuestion) {
+      setErrorMsg('Isi teks pertanyaan terlebih dahulu sebelum menyimpan soal.');
       return;
     }
-    const idx = deck.questions.findIndex((q) => q.id === questionId);
-    const remaining = deck.questions.filter((q) => q.id !== questionId);
-    const fallbackNext = remaining[Math.min(idx, remaining.length - 1)]?.id ?? '';
-    const nextCount = Math.max(1, Math.min(deck.questionsPerStudent, remaining.length));
+    if (!cleanA || !cleanB || !cleanC || !cleanD) {
+      setErrorMsg('Lengkapi keempat pilihan jawaban (A, B, C, dan D).');
+      return;
+    }
 
-    updateDeck((prev) => ({
-      ...prev,
-      questionsPerStudent: Math.max(1, Math.min(prev.questionsPerStudent, remaining.length)),
-      questions: remaining,
-    }));
-    setQuestionsCountInput(String(nextCount));
-    if (selectedId === questionId) {
-      setSelectedId(fallbackNext);
+    const safeCorrectIndex = Math.max(0, Math.min(3, formState.correctIndex));
+    const safeTimeSec = Math.max(0, Math.min(600, Math.round(formState.timeLimitSec) || 0));
+    const safePoints = Math.max(10, Math.min(1000, Math.round(formState.points) || 100));
+
+    const existingQuestion =
+      editingIndex !== null ? deck.questions[editingIndex] : undefined;
+
+    const questionPayload: NadiaQuizQuestion = {
+      id: existingQuestion?.id ?? `custom_q_${Date.now()}`,
+      topic: formState.topic.trim() || 'Ulumul Qur’an II',
+      questionText: cleanQuestion,
+      options: [cleanA, cleanB, cleanC, cleanD],
+      correctIndex: safeCorrectIndex,
+      explanation: formState.explanation.trim(),
+      explanationMode: formState.explanationMode,
+      points: safePoints,
+      timeLimitSec: safeTimeSec,
+    };
+
+    let nextQuestions: NadiaQuizQuestion[];
+    let msg: string;
+
+    if (editingIndex !== null && existingQuestion) {
+      nextQuestions = deck.questions.map((item, idx) =>
+        idx === editingIndex ? questionPayload : item
+      );
+      msg = `Soal #${editingIndex + 1} berhasil diperbarui dan disimpan ke bank soal.`;
+    } else {
+      nextQuestions = [...deck.questions, questionPayload];
+      msg = `Soal baru #${nextQuestions.length} berhasil ditambahkan ke bank soal.`;
+    }
+
+    const nextDeck: NadiaQuizDeck = {
+      ...deck,
+      questions: nextQuestions,
+      questionsPerStudent: Math.max(
+        1,
+        Math.min(nextQuestions.length, deck.questionsPerStudent)
+      ),
+    };
+
+    const ok = await persistDeckChanges(nextDeck, msg);
+    if (ok) {
+      resetFormToCreateMode(nextDeck.defaultTimeSec);
     }
   };
 
-  const handleMoveQuestion = (questionId: string, dir: -1 | 1) => {
-    updateDeck((prev) => {
-      const idx = prev.questions.findIndex((q) => q.id === questionId);
-      const target = idx + dir;
-      if (idx < 0 || target < 0 || target >= prev.questions.length) return prev;
-      const next = [...prev.questions];
-      const [moved] = next.splice(idx, 1);
-      next.splice(target, 0, moved);
-      return { ...prev, questions: next };
+  const handleStartEditQuestion = (index: number) => {
+    if (!deck) return;
+    const target = deck.questions[index];
+    if (!target) return;
+
+    setEditingIndex(index);
+    setPendingDeleteIndex(null);
+    setErrorMsg(null);
+    setFormState({
+      topic: target.topic || 'Ulumul Qur’an II',
+      questionText: target.questionText,
+      optionA: target.options[0] ?? '',
+      optionB: target.options[1] ?? '',
+      optionC: target.options[2] ?? '',
+      optionD: target.options[3] ?? '',
+      correctIndex: Math.max(0, Math.min(3, target.correctIndex)),
+      explanation: target.explanation ?? '',
+      explanationMode: target.explanationMode ?? 'TOGGLE',
+      timeLimitSec: target.timeLimitSec ?? deck.defaultTimeSec,
+      points: target.points ?? 100,
     });
+    setFormTimeInput(String(target.timeLimitSec ?? deck.defaultTimeSec));
+
+    formSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const handleActivateReserveQuestion = (questionId: string) => {
+  const handleConfirmDeleteQuestion = async (index: number) => {
     if (!deck) return;
-    const idx = deck.questions.findIndex((q) => q.id === questionId);
-    if (idx < 0) return;
-    const nextCount = Math.min(deck.questions.length, idx + 1);
-    updateDeck((prev) => ({
-      ...prev,
+    if (deck.questions.length <= 1) {
+      setPendingDeleteIndex(null);
+      setErrorMsg('Minimal harus tersisa 1 soal di dalam bank soal.');
+      return;
+    }
+
+    const nextQuestions = deck.questions.filter((_, idx) => idx !== index);
+    const nextCount = Math.max(
+      1,
+      Math.min(nextQuestions.length, deck.questionsPerStudent)
+    );
+    const nextDeck: NadiaQuizDeck = {
+      ...deck,
+      questions: nextQuestions,
       questionsPerStudent: nextCount,
-    }));
-    setQuestionsCountInput(String(nextCount));
-    showFeedback(
-      `Jumlah soal aktif dinaikkan ke ${nextCount} agar Soal #${idx + 1} tampil untuk mahasiswi. Klik Simpan Perubahan untuk menerapkan.`
+    };
+
+    setPendingDeleteIndex(null);
+    const ok = await persistDeckChanges(
+      nextDeck,
+      `Soal #${index + 1} berhasil dihapus. Total bank soal sekarang ${nextQuestions.length} soal.`
+    );
+    if (ok) {
+      if (editingIndex === index) {
+        resetFormToCreateMode(nextDeck.defaultTimeSec);
+      } else if (editingIndex !== null && editingIndex > index) {
+        setEditingIndex(editingIndex - 1);
+      }
+    }
+  };
+
+  const handleMoveQuestion = async (index: number, dir: -1 | 1) => {
+    if (!deck) return;
+    const target = index + dir;
+    if (target < 0 || target >= deck.questions.length) return;
+
+    const nextQuestions = [...deck.questions];
+    const [moved] = nextQuestions.splice(index, 1);
+    nextQuestions.splice(target, 0, moved);
+
+    const nextDeck: NadiaQuizDeck = {
+      ...deck,
+      questions: nextQuestions,
+    };
+    const ok = await persistDeckChanges(
+      nextDeck,
+      `Urutan soal #${index + 1} dipindahkan ke posisi #${target + 1}.`
+    );
+    if (ok && editingIndex === index) {
+      setEditingIndex(target);
+    } else if (ok && editingIndex === target) {
+      setEditingIndex(index);
+    }
+  };
+
+  const handleIncludeAllQuestions = async () => {
+    if (!deck) return;
+    const nextDeck: NadiaQuizDeck = {
+      ...deck,
+      questionsPerStudent: deck.questions.length,
+    };
+    setQuestionsCountInput(String(deck.questions.length));
+    await persistDeckChanges(
+      nextDeck,
+      `Jumlah pertanyaan yang dimainkan mahasiswi disesuaikan menjadi seluruh ${deck.questions.length} soal.`
     );
   };
 
@@ -325,17 +407,22 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
     setSaving(true);
     setErrorMsg(null);
     try {
+      resetStoredQuizQuestions();
       const restored = await resetQuizDeckToDefault(adminToken);
-      applyLoadedDeck(restored, false);
-      setDirty(false);
+      syncLocalControls(restored);
+      setHeaderDirty(false);
+      resetFormToCreateMode(restored.defaultTimeSec);
+      setPendingDeleteIndex(null);
       onDeckSaved?.(restored);
-      showFeedback(`${restored.questions.length} soal materi awal berhasil dikembalikan.`);
+      showFeedback(
+        `Bank soal berhasil direset ke ${restored.questions.length} soal bawaan Ulumul Qur’an II.`
+      );
     } catch (err) {
       if (err instanceof Error && err.message === 'ADMIN_UNAUTHORIZED') {
         logoutAdmin();
         return;
       }
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal mereset soal.');
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal mereset soal bawaan.');
     } finally {
       setSaving(false);
     }
@@ -347,38 +434,27 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
         className="rounded-[20px] border border-[#7cc4ff]/22 p-10 text-center text-sm text-[#9ad2ff]"
         style={{ backgroundColor: 'rgba(11, 45, 74, 0.7)' }}
       >
-        Memuat editor soal &amp; pengaturan...
+        Memuat Kelola Bank Soal...
       </div>
     );
   }
 
   const activeCount = Math.min(deck.questionsPerStudent, deck.questions.length);
+  const qSearch = searchTerm.trim().toLowerCase();
+  const filteredEntries = deck.questions
+    .map((q, idx) => ({ q, idx }))
+    .filter(({ q, idx }) => {
+      if (!qSearch) return true;
+      return (
+        String(idx + 1).includes(qSearch) ||
+        q.topic.toLowerCase().includes(qSearch) ||
+        q.questionText.toLowerCase().includes(qSearch) ||
+        q.options.some((opt) => opt.toLowerCase().includes(qSearch))
+      );
+    });
 
   return (
     <div className="space-y-6">
-      {serverUpdatePending && (
-        <div className="rounded-xl border border-[#f3cf73]/55 bg-[#e5b94c]/15 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-[#f3cf73]">
-          <span className="font-semibold">
-            Ada pembaruan terbaru pada pengaturan atau bank soal di server.
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              if (!adminToken) return;
-              void loadQuizDeck(adminToken).then((reloaded) => {
-                applyLoadedDeck(reloaded, true);
-                setDirty(false);
-                setServerUpdatePending(false);
-                showFeedback('Versi terbaru dari server berhasil dimuat.');
-              });
-            }}
-            className="px-3.5 py-1.5 rounded-lg bg-[#e5b94c] text-[#041524] text-xs font-extrabold hover:brightness-105"
-          >
-            Muat Versi Terbaru
-          </button>
-        </div>
-      )}
-
       {notice && (
         <div className="rounded-xl border border-emerald-400/50 bg-emerald-500/18 px-4 py-3 text-xs sm:text-sm font-semibold text-emerald-200 text-left">
           {notice}
@@ -391,7 +467,9 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
         </div>
       )}
 
-      {/* Ringkasan & Kontrol Cepat Waktu + Jumlah Soal + Simpan Langsung */}
+      {/* =================================================================== */}
+      {/* BAGIAN 1: KENDALI CEPAT KUIS & TOMBOL RESET KE SOAL BAWAAN          */}
+      {/* =================================================================== */}
       <section
         className="rounded-[20px] border border-[#7cc4ff]/22 p-5 sm:p-6 space-y-5 backdrop-blur-[12px] text-left"
         style={{ backgroundColor: 'rgba(11, 45, 74, 0.74)' }}
@@ -399,10 +477,10 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
           <div>
             <h2 className="text-base sm:text-lg font-bold text-[#f3cf73]">
-              Kendali Soal, Waktu &amp; Penjelasan (Langsung Terapkan ke Mahasiswi)
+              Kelola Bank Soal &amp; Penjelasan (Admin)
             </h2>
             <p className="text-xs text-[#9ad2ff] mt-0.5">
-              Setiap perubahan waktu, jumlah soal, pertanyaan baru, atau penjelasan yang Anda simpan akan langsung tampil di layar mahasiswi.
+              Tambah, edit, atau hapus soal langsung di sini. Perubahan otomatis tersimpan dan dipakai saat kuis dimulai maupun sedang berjalan.
             </p>
           </div>
 
@@ -410,34 +488,28 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
             <button
               type="button"
               onClick={() => setConfirmResetOpen(true)}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-white/20 text-xs font-semibold text-white/80 hover:text-white hover:bg-white/[0.06] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              disabled={saving}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-rose-400/40 bg-rose-500/12 text-xs font-bold text-rose-200 hover:bg-rose-500/22 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset Soal Awal</span>
+              <span>Reset ke Soal Bawaan</span>
             </button>
 
             <button
               type="button"
-              onClick={() => void handleSaveAll()}
-              disabled={saving}
-              className="min-h-[40px] px-4 py-2 rounded-xl font-extrabold text-xs sm:text-sm text-[#041524] inline-flex items-center gap-1.5 hover:brightness-105 transition-all disabled:opacity-60 whitespace-nowrap shrink-0"
+              onClick={() => void handleSaveHeaderSettings()}
+              disabled={saving || !headerDirty}
+              className="min-h-[40px] px-4 py-2 rounded-xl font-extrabold text-xs sm:text-sm text-[#041524] inline-flex items-center gap-1.5 hover:brightness-105 transition-all disabled:opacity-45 whitespace-nowrap shrink-0"
               style={{
                 background: 'linear-gradient(135deg, #f3cf73 0%, #e5b94c 100%)',
               }}
             >
               <Save className="w-4 h-4" />
-              <span>
-                {saving
-                  ? 'Menyimpan...'
-                  : dirty
-                  ? 'Simpan & Terapkan ke Mahasiswi*'
-                  : 'Simpan Semua'}
-              </span>
+              <span>{headerDirty ? 'Simpan Pengaturan Kuis*' : 'Pengaturan Tersimpan'}</span>
             </button>
           </div>
         </div>
 
-        {/* Baris 1: Judul, Subjudul, Jumlah Soal, Waktu */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
           <div className="md:col-span-4 space-y-1.5">
             <label className="block text-xs font-semibold text-[#9ad2ff]">
@@ -446,9 +518,10 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
             <input
               type="text"
               value={deck.title}
-              onChange={(e) =>
-                updateDeck((prev) => ({ ...prev, title: e.target.value }))
-              }
+              onChange={(e) => {
+                setDeck((prev) => (prev ? { ...prev, title: e.target.value } : prev));
+                setHeaderDirty(true);
+              }}
               className="w-full min-h-[42px] rounded-xl border border-[#7cc4ff]/25 bg-[#041524]/65 px-3.5 py-2 text-sm font-semibold text-white focus:outline-none focus:ring-2 focus:ring-[#38a3f8]"
             />
           </div>
@@ -460,9 +533,10 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
             <input
               type="text"
               value={deck.subtitle}
-              onChange={(e) =>
-                updateDeck((prev) => ({ ...prev, subtitle: e.target.value }))
-              }
+              onChange={(e) => {
+                setDeck((prev) => (prev ? { ...prev, subtitle: e.target.value } : prev));
+                setHeaderDirty(true);
+              }}
               className="w-full min-h-[42px] rounded-xl border border-[#7cc4ff]/25 bg-[#041524]/65 px-3.5 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-[#38a3f8]"
             />
           </div>
@@ -470,32 +544,35 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
           <div className="md:col-span-2 space-y-1.5">
             <label className="flex items-center gap-1 text-xs font-semibold text-[#9ad2ff]">
               <ListOrdered className="w-3.5 h-3.5 text-[#f3cf73]" />
-              <span>Jumlah Soal Mahasiswi</span>
+              <span>Jumlah Soal (Maks {deck.questions.length})</span>
             </label>
             <input
               type="number"
               min={1}
-              max={Math.max(1, deck.questions.length)}
+              max={deck.questions.length}
               value={questionsCountInput}
               onChange={(e) => {
                 const raw = e.target.value;
                 setQuestionsCountInput(raw);
+                setHeaderDirty(true);
                 const parsed = Number(raw);
                 if (raw !== '' && Number.isFinite(parsed) && parsed >= 1) {
                   const clamped = Math.min(deck.questions.length, Math.round(parsed));
-                  updateDeck((prev) => ({ ...prev, questionsPerStudent: clamped }));
+                  setDeck((prev) =>
+                    prev ? { ...prev, questionsPerStudent: clamped } : prev
+                  );
                 }
               }}
               onBlur={() => {
                 const parsed = Number(questionsCountInput);
                 const clamped =
-                  Number.isFinite(parsed) && parsed >= 1
+                  questionsCountInput !== '' && Number.isFinite(parsed) && parsed >= 1
                     ? Math.min(deck.questions.length, Math.round(parsed))
                     : deck.questionsPerStudent;
                 setQuestionsCountInput(String(clamped));
-                if (clamped !== deck.questionsPerStudent) {
-                  updateDeck((prev) => ({ ...prev, questionsPerStudent: clamped }));
-                }
+                setDeck((prev) =>
+                  prev ? { ...prev, questionsPerStudent: clamped } : prev
+                );
               }}
               className="w-full min-h-[42px] rounded-xl border border-[#7cc4ff]/25 bg-[#041524]/65 px-3.5 py-2 text-sm font-bold text-[#f3cf73] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#38a3f8]"
             />
@@ -512,7 +589,8 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
                 onChange={(e) => {
                   const nextRule: DeckTimerRule =
                     e.target.value === 'PER_QUESTION' ? 'PER_QUESTION' : 'GLOBAL';
-                  updateDeck((prev) => ({ ...prev, timerRule: nextRule }));
+                  setDeck((prev) => (prev ? { ...prev, timerRule: nextRule } : prev));
+                  setHeaderDirty(true);
                 }}
                 className="flex-1 min-h-[42px] rounded-xl border border-[#7cc4ff]/25 bg-[#041524]/90 px-3 py-2 text-xs sm:text-sm font-semibold text-white focus:outline-none focus:ring-2 focus:ring-[#38a3f8]"
               >
@@ -530,24 +608,27 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
                     onChange={(e) => {
                       const raw = e.target.value;
                       setGlobalTimeInput(raw);
+                      setHeaderDirty(true);
                       const parsed = Number(raw);
                       if (raw !== '' && Number.isFinite(parsed) && parsed >= 0 && parsed <= 600) {
-                        updateDeck((prev) => ({
-                          ...prev,
-                          defaultTimeSec: Math.round(parsed),
-                        }));
+                        setDeck((prev) =>
+                          prev ? { ...prev, defaultTimeSec: Math.round(parsed) } : prev
+                        );
                       }
                     }}
                     onBlur={() => {
                       const parsed = Number(globalTimeInput);
                       const clamped =
-                        Number.isFinite(parsed) && parsed >= 0 && parsed <= 600
+                        globalTimeInput !== '' &&
+                        Number.isFinite(parsed) &&
+                        parsed >= 0 &&
+                        parsed <= 600
                           ? Math.round(parsed)
                           : deck.defaultTimeSec;
                       setGlobalTimeInput(String(clamped));
-                      if (clamped !== deck.defaultTimeSec) {
-                        updateDeck((prev) => ({ ...prev, defaultTimeSec: clamped }));
-                      }
+                      setDeck((prev) =>
+                        prev ? { ...prev, defaultTimeSec: clamped } : prev
+                      );
                     }}
                     aria-label="Durasi detik seragam"
                     className="w-full bg-transparent text-sm font-bold text-[#f3cf73] tabular-nums focus:outline-none"
@@ -560,468 +641,481 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
         </div>
       </section>
 
-      {/* Workspace 2 Kolom: Daftar Soal & Editor Pertanyaan Aktif */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <aside
-          className="lg:col-span-4 rounded-[20px] border border-[#7cc4ff]/22 p-4 space-y-3 backdrop-blur-[12px]"
-          style={{ backgroundColor: 'rgba(11, 45, 74, 0.7)' }}
-        >
-          <div className="flex items-center justify-between gap-2 pb-1">
-            <div>
-              <div className="text-sm font-bold text-[#f3cf73]">
-                Daftar Soal ({deck.questions.length})
-              </div>
-              <div className="text-[11px] text-[#9ad2ff]">
-                No. 1–{activeCount} tampil ke mahasiswi
-              </div>
+      {/* =================================================================== */}
+      {/* BAGIAN 2: FORM TAMBAH & EDIT SOAL DI HALAMAN ADMIN                  */}
+      {/* =================================================================== */}
+      <form
+        ref={formSectionRef}
+        onSubmit={(e) => void handleSubmitQuestionForm(e)}
+        className="rounded-[22px] border border-[#e5b94c]/35 p-5 sm:p-7 space-y-5 backdrop-blur-[12px] text-left shadow-[0_18px_42px_rgba(0,0,0,0.3)]"
+        style={{ backgroundColor: 'rgba(11, 45, 74, 0.8)' }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-2 text-sm sm:text-base font-extrabold text-[#f3cf73]">
+              {editingIndex !== null ? (
+                <>
+                  <Pencil className="w-4 h-4" />
+                  <span>Edit Soal #{editingIndex + 1}</span>
+                </>
+              ) : (
+                <>
+                  <Plus className="w-4 h-4" />
+                  <span>Form Tambah Soal Baru</span>
+                </>
+              )}
             </div>
-            <button
-              type="button"
-              onClick={handleAddQuestion}
-              className="min-h-[38px] px-3 py-1.5 rounded-xl font-bold text-xs text-[#041524] inline-flex items-center gap-1 hover:brightness-105 whitespace-nowrap shrink-0"
-              style={{
-                background: 'linear-gradient(135deg, #f3cf73 0%, #e5b94c 100%)',
-              }}
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Tambah Soal</span>
-            </button>
+            <p className="text-xs text-[#9ad2ff]">
+              {editingIndex !== null
+                ? 'Ubah isi pertanyaan, pilihan A–D, kunci jawaban benar, atau pembahasan singkat lalu klik "Simpan Soal".'
+                : 'Isi pertanyaan, pilihan A–D, pilih jawaban yang benar, dan pembahasan singkat (opsional), lalu klik "Simpan Soal".'}
+            </p>
           </div>
 
-          <div className="space-y-2 max-h-[62vh] overflow-y-auto pr-1">
-            {deck.questions.map((q, idx) => {
-              const isSelected = q.id === selectedId;
+          {editingIndex !== null && (
+            <button
+              type="button"
+              onClick={() => resetFormToCreateMode(deck.defaultTimeSec)}
+              className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-white/20 bg-white/[0.06] text-xs font-bold text-white/85 hover:bg-white/12 inline-flex items-center gap-1.5"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Batal Edit</span>
+            </button>
+          )}
+        </div>
+
+        {/* Baris Pertanyaan */}
+        <div className="space-y-1.5">
+          <label
+            htmlFor="admin-question-text"
+            className="block text-xs font-bold uppercase tracking-wider text-[#9ad2ff]"
+          >
+            Pertanyaan
+          </label>
+          <textarea
+            id="admin-question-text"
+            rows={3}
+            value={formState.questionText}
+            onChange={(e) =>
+              setFormState((prev) => ({ ...prev, questionText: e.target.value }))
+            }
+            placeholder="Ketik teks pertanyaan di sini..."
+            className="w-full rounded-xl border border-[#7cc4ff]/30 bg-[#041524]/70 px-4 py-3 text-[15px] font-semibold text-white leading-relaxed placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-[#38a3f8]"
+          />
+        </div>
+
+        {/* Pilihan Jawaban A, B, C, D */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {(
+            [
+              { key: 'optionA', letter: 'A', idx: 0 },
+              { key: 'optionB', letter: 'B', idx: 1 },
+              { key: 'optionC', letter: 'C', idx: 2 },
+              { key: 'optionD', letter: 'D', idx: 3 },
+            ] as const
+          ).map((item) => {
+            const isCorrectChoice = formState.correctIndex === item.idx;
+            return (
+              <div
+                key={item.key}
+                className={`rounded-xl border p-3.5 space-y-1.5 transition-colors ${
+                  isCorrectChoice
+                    ? 'border-emerald-400/60 bg-emerald-500/12'
+                    : 'border-white/12 bg-[#041524]/55'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor={`admin-opt-${item.letter}`}
+                    className="text-xs font-bold text-[#9ad2ff]"
+                  >
+                    Pilihan Jawaban {item.letter}
+                  </label>
+                  {isCorrectChoice && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-emerald-300">
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Kunci Benar</span>
+                    </span>
+                  )}
+                </div>
+                <input
+                  id={`admin-opt-${item.letter}`}
+                  type="text"
+                  value={formState[item.key]}
+                  onChange={(e) =>
+                    setFormState((prev) => ({ ...prev, [item.key]: e.target.value }))
+                  }
+                  placeholder={`Masukkan pilihan jawaban ${item.letter}...`}
+                  className="w-full min-h-[42px] rounded-lg border border-white/15 bg-[#041524]/75 px-3 py-2 text-sm text-white placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-[#38a3f8]"
+                />
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Pilihan Jawaban Benar (Dropdown A/B/C/D) + Materi + Waktu */}
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-end">
+          <div className="sm:col-span-4 space-y-1.5">
+            <label
+              htmlFor="admin-correct-select"
+              className="block text-xs font-bold uppercase tracking-wider text-[#9ad2ff]"
+            >
+              Pilihan Jawaban Benar
+            </label>
+            <select
+              id="admin-correct-select"
+              value={formState.correctIndex}
+              onChange={(e) =>
+                setFormState((prev) => ({
+                  ...prev,
+                  correctIndex: Number(e.target.value),
+                }))
+              }
+              className="w-full min-h-[44px] rounded-xl border border-emerald-400/50 bg-[#041524]/90 px-3.5 py-2 text-sm font-bold text-emerald-300 focus:outline-none focus:ring-2 focus:ring-[#38a3f8]"
+            >
+              <option value={0}>A — {formState.optionA.trim() || 'Pilihan A'}</option>
+              <option value={1}>B — {formState.optionB.trim() || 'Pilihan B'}</option>
+              <option value={2}>C — {formState.optionC.trim() || 'Pilihan C'}</option>
+              <option value={3}>D — {formState.optionD.trim() || 'Pilihan D'}</option>
+            </select>
+          </div>
+
+          <div className="sm:col-span-4 space-y-1.5">
+            <label
+              htmlFor="admin-topic-input"
+              className="block text-xs font-semibold text-[#9ad2ff]"
+            >
+              Materi / Sub-Bab (Opsional)
+            </label>
+            <input
+              id="admin-topic-input"
+              type="text"
+              value={formState.topic}
+              onChange={(e) =>
+                setFormState((prev) => ({ ...prev, topic: e.target.value }))
+              }
+              placeholder="Contoh: Asbabun Nuzul"
+              className="w-full min-h-[44px] rounded-xl border border-[#7cc4ff]/25 bg-[#041524]/70 px-3.5 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-[#38a3f8]"
+            />
+          </div>
+
+          <div className="sm:col-span-2 space-y-1.5">
+            <label
+              htmlFor="admin-q-time"
+              className="block text-xs font-semibold text-[#9ad2ff]"
+            >
+              Waktu Soal (Detik)
+            </label>
+            <input
+              id="admin-q-time"
+              type="number"
+              min={0}
+              max={600}
+              value={formTimeInput}
+              onChange={(e) => {
+                const raw = e.target.value;
+                setFormTimeInput(raw);
+                const parsed = Number(raw);
+                if (raw !== '' && Number.isFinite(parsed) && parsed >= 0 && parsed <= 600) {
+                  setFormState((prev) => ({
+                    ...prev,
+                    timeLimitSec: Math.round(parsed),
+                  }));
+                }
+              }}
+              onBlur={() => {
+                const parsed = Number(formTimeInput);
+                const clamped =
+                  formTimeInput !== '' && Number.isFinite(parsed) && parsed >= 0 && parsed <= 600
+                    ? Math.round(parsed)
+                    : formState.timeLimitSec;
+                setFormTimeInput(String(clamped));
+                setFormState((prev) => ({ ...prev, timeLimitSec: clamped }));
+              }}
+              className="w-full min-h-[44px] rounded-xl border border-[#7cc4ff]/25 bg-[#041524]/70 px-3 py-2 text-sm font-bold text-[#f3cf73] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#38a3f8]"
+            />
+          </div>
+
+          <div className="sm:col-span-2 space-y-1.5">
+            <label
+              htmlFor="admin-q-exp-mode"
+              className="block text-xs font-semibold text-[#9ad2ff]"
+            >
+              Tampil Penjelasan
+            </label>
+            <select
+              id="admin-q-exp-mode"
+              value={formState.explanationMode}
+              onChange={(e) =>
+                setFormState((prev) => ({
+                  ...prev,
+                  explanationMode: e.target.value as ExplanationDisplayMode,
+                }))
+              }
+              className="w-full min-h-[44px] rounded-xl border border-[#7cc4ff]/25 bg-[#041524]/90 px-2.5 py-2 text-xs font-semibold text-white focus:outline-none focus:ring-2 focus:ring-[#38a3f8]"
+            >
+              <option value="TOGGLE">Tombol Lihat</option>
+              <option value="AUTO_AFTER_ANSWER">Otomatis</option>
+              <option value="HIDDEN">Disembunyikan</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Pembahasan Singkat (Opsional) */}
+        <div className="space-y-1.5">
+          <label
+            htmlFor="admin-explanation-input"
+            className="block text-xs font-semibold text-[#9ad2ff]"
+          >
+            Pembahasan Singkat (Opsional)
+          </label>
+          <textarea
+            id="admin-explanation-input"
+            rows={2}
+            value={formState.explanation}
+            onChange={(e) =>
+              setFormState((prev) => ({ ...prev, explanation: e.target.value }))
+            }
+            placeholder="Tulis pembahasan atau dalil singkat yang tampil pada soal ini (opsional)..."
+            className="w-full rounded-xl border border-[#7cc4ff]/25 bg-[#041524]/70 px-4 py-2.5 text-sm text-white leading-relaxed placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-[#38a3f8]"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="text-xs text-[#9ad2ff]">
+            {deck.timerRule === 'GLOBAL'
+              ? `Catatan: Waktu kuis aktif saat ini Seragam ${
+                  deck.defaultTimeSec === 0 ? 'Tanpa Batas' : `${deck.defaultTimeSec} detik/soal`
+                }.`
+              : 'Mode aktif: Menggunakan waktu masing-masing soal.'}
+          </div>
+
+          <button
+            type="submit"
+            disabled={saving}
+            className="min-h-[46px] px-6 py-2.5 rounded-xl font-extrabold text-sm text-[#041524] inline-flex items-center gap-2 hover:brightness-105 transition-all disabled:opacity-55"
+            style={{
+              background: 'linear-gradient(135deg, #f3cf73 0%, #e5b94c 100%)',
+            }}
+          >
+            <Save className="w-4 h-4" />
+            <span>
+              {saving
+                ? 'Menyimpan...'
+                : editingIndex !== null
+                ? 'Simpan Soal (Perbarui)'
+                : 'Simpan Soal'}
+            </span>
+          </button>
+        </div>
+      </form>
+
+      {/* =================================================================== */}
+      {/* BAGIAN 3: DAFTAR BANK SOAL DI BAWAH FORM ADMIN                      */}
+      {/* =================================================================== */}
+      <section
+        className="rounded-[22px] border border-[#7cc4ff]/22 p-5 sm:p-6 space-y-4 backdrop-blur-[12px] text-left"
+        style={{ backgroundColor: 'rgba(11, 45, 74, 0.74)' }}
+      >
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-white/10 pb-4">
+          <div className="space-y-1">
+            <h3 className="text-base sm:text-lg font-bold text-[#f3cf73]">
+              Daftar Bank Soal ({deck.questions.length} Soal Tersimpan)
+            </h3>
+            <p className="text-xs text-[#9ad2ff]">
+              Saat ini mahasiswi memainkan <strong className="text-white">Soal #1–#{activeCount}</strong>.
+              {deck.questions.length > activeCount && (
+                <>
+                  {' '}
+                  <button
+                    type="button"
+                    onClick={() => void handleIncludeAllQuestions()}
+                    className="underline font-bold text-[#f3cf73] hover:text-white"
+                  >
+                    Tampilkan semua {deck.questions.length} soal ke mahasiswi
+                  </button>
+                </>
+              )}
+            </p>
+          </div>
+
+          <div className="relative w-full md:w-72">
+            <Search className="w-4 h-4 text-[#9ad2ff]/70 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Cari nomor, materi, atau teks soal..."
+              className="w-full min-h-[38px] rounded-xl border border-[#7cc4ff]/25 bg-[#041524]/75 pl-9 pr-3 py-1.5 text-xs text-white placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-[#38a3f8]"
+            />
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          {filteredEntries.length === 0 ? (
+            <div className="py-10 text-center text-sm text-[#9ad2ff]">
+              Tidak ada soal yang cocok dengan kata kunci pencarian.
+            </div>
+          ) : (
+            filteredEntries.map(({ q, idx }) => {
               const isActiveInQuiz = idx < activeCount;
-              const modeShort = EXPLANATION_MODE_LABELS[q.explanationMode].shortLabel;
-              const hasExp = q.explanation.trim().length > 0;
+              const isBeingEdited = editingIndex === idx;
+              const isConfirmingDelete = pendingDeleteIndex === idx;
+              const correctLetter = OPTION_LETTERS[q.correctIndex] ?? 'A';
               const effectiveSec =
                 deck.timerRule === 'PER_QUESTION' ? q.timeLimitSec : deck.defaultTimeSec;
 
               return (
-                <button
+                <article
                   key={q.id}
-                  type="button"
-                  onClick={() => setSelectedId(q.id)}
-                  className={`w-full p-3 rounded-xl border text-left transition-colors space-y-1 ${
-                    isSelected
-                      ? 'bg-[#38a3f8]/20 border-[#f3cf73]/75 text-white'
-                      : 'bg-white/[0.04] border-white/10 text-white/80 hover:bg-white/[0.08]'
+                  className={`rounded-2xl border p-4 sm:p-5 space-y-3 transition-colors ${
+                    isBeingEdited
+                      ? 'border-[#f3cf73] bg-[#38a3f8]/16'
+                      : 'border-white/12 bg-[#041524]/60'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
-                    <span className="text-[#f3cf73] tabular-nums truncate">
-                      SOAL #{idx + 1} · {q.topic || 'Umum'}
-                    </span>
-                    <span
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold shrink-0 ${
-                        isActiveInQuiz
-                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
-                          : 'bg-white/10 text-white/55 border border-white/15'
-                      }`}
-                    >
-                      {isActiveInQuiz ? 'Tampil' : 'Cadangan'}
-                    </span>
-                  </div>
-                  <div className="text-[13px] font-medium line-clamp-2 leading-snug text-white">
-                    {q.questionText.trim() || '(Pertanyaan baru — klik untuk mengisi)'}
-                  </div>
-                  <div className="text-[11px] text-white/55 flex flex-wrap items-center gap-x-2">
-                    <span>Kunci: {String.fromCharCode(65 + q.correctIndex)}</span>
-                    <span>·</span>
-                    <span>{effectiveSec === 0 ? 'Tanpa batas' : `${effectiveSec} dtk`}</span>
-                    <span>·</span>
-                    <span>{hasExp ? `Penjelasan (${modeShort})` : 'Belum ada penjelasan'}</span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </aside>
-
-        <section
-          className="lg:col-span-8 rounded-[20px] border border-[#7cc4ff]/22 p-5 sm:p-7 backdrop-blur-[12px] text-left"
-          style={{ backgroundColor: 'rgba(11, 45, 74, 0.74)' }}
-        >
-          {!activeQuestion ? (
-            <p className="text-sm text-[#9ad2ff]">
-              Pilih pertanyaan di daftar sebelah kiri atau tambah pertanyaan baru.
-            </p>
-          ) : (
-            <div className="space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wider text-[#f3cf73]">
-                      Mengedit Pertanyaan #{selectedIndex + 1}
-                    </span>
-                    {selectedIndex >= activeCount && (
-                      <button
-                        type="button"
-                        onClick={() => handleActivateReserveQuestion(activeQuestion.id)}
-                        className="px-2.5 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/50 text-[11px] font-bold text-amber-200 hover:bg-amber-500/30"
-                      >
-                        Cadangan · Klik agar Tampil ke Mahasiswi
-                      </button>
-                    )}
-                  </div>
-                  <div className="text-xs text-[#9ad2ff] mt-0.5">
-                    Ubah teks soal, pilihan jawaban, kunci, durasi, dan penjelasan di bawah ini.
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={selectedIndex <= 0}
-                    onClick={() => handleMoveQuestion(activeQuestion.id, -1)}
-                    className="p-2 rounded-lg border border-white/15 text-white/80 hover:bg-white/10 disabled:opacity-30"
-                    title="Geser ke atas"
-                  >
-                    <ArrowUp className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={selectedIndex >= deck.questions.length - 1}
-                    onClick={() => handleMoveQuestion(activeQuestion.id, 1)}
-                    className="p-2 rounded-lg border border-white/15 text-white/80 hover:bg-white/10 disabled:opacity-30"
-                    title="Geser ke bawah"
-                  >
-                    <ArrowDown className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDuplicateQuestion(activeQuestion)}
-                    className="p-2 rounded-lg border border-white/15 text-[#9ad2ff] hover:bg-white/10"
-                    title="Duplikat soal"
-                  >
-                    <Copy className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteQuestion(activeQuestion.id)}
-                    className="p-2 rounded-lg border border-rose-400/35 text-rose-300 hover:bg-rose-500/20"
-                    title="Hapus soal"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
-                <div className="sm:col-span-6 space-y-1.5">
-                  <label className="block text-xs font-semibold text-[#9ad2ff]">
-                    Materi / Sub-Bab
-                  </label>
-                  <input
-                    type="text"
-                    value={activeQuestion.topic}
-                    onChange={(e) =>
-                      updateQuestion(activeQuestion.id, { topic: e.target.value })
-                    }
-                    placeholder="Contoh: Asbabun Nuzul"
-                    className="w-full min-h-[42px] rounded-xl border border-[#7cc4ff]/25 bg-[#041524]/65 px-3.5 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-[#38a3f8]"
-                  />
-                </div>
-
-                <div className="sm:col-span-3 space-y-1.5">
-                  <label className="block text-xs font-semibold text-[#9ad2ff]">
-                    Waktu Khusus Soal Ini (Detik)
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <select
-                      value={
-                        [0, 15, 30, 45, 60, 90, 120].includes(activeQuestion.timeLimitSec)
-                          ? String(activeQuestion.timeLimitSec)
-                          : 'custom'
-                      }
-                      onChange={(e) => {
-                        if (e.target.value === 'custom') {
-                          if ([0, 15, 30, 45, 60, 90, 120].includes(activeQuestion.timeLimitSec)) {
-                            updateQuestion(activeQuestion.id, { timeLimitSec: 25 });
-                            setQuestionTimeInput('25');
-                          }
-                          return;
-                        }
-                        const sec = Number(e.target.value);
-                        setQuestionTimeInput(String(sec));
-                        updateQuestion(activeQuestion.id, { timeLimitSec: sec });
-                      }}
-                      className="w-full min-h-[42px] rounded-xl border border-[#7cc4ff]/25 bg-[#041524]/90 px-3 py-2 text-sm font-semibold text-white focus:outline-none focus:ring-2 focus:ring-[#38a3f8]"
-                    >
-                      <option value="0">Tanpa Batas</option>
-                      <option value="15">15 Detik</option>
-                      <option value="30">30 Detik</option>
-                      <option value="45">45 Detik</option>
-                      <option value="60">60 Detik</option>
-                      <option value="90">90 Detik</option>
-                      <option value="120">120 Detik</option>
-                      <option value="custom">Kustom (dtk)</option>
-                    </select>
-                    {![0, 15, 30, 45, 60, 90, 120].includes(activeQuestion.timeLimitSec) && (
-                      <input
-                        type="number"
-                        min={1}
-                        max={600}
-                        value={questionTimeInput}
-                        onChange={(e) => {
-                          const raw = e.target.value;
-                          setQuestionTimeInput(raw);
-                          const parsed = Number(raw);
-                          if (raw !== '' && Number.isFinite(parsed) && parsed >= 1 && parsed <= 600) {
-                            updateQuestion(activeQuestion.id, {
-                              timeLimitSec: Math.round(parsed),
-                            });
-                          }
-                        }}
-                        onBlur={() => {
-                          const parsed = Number(questionTimeInput);
-                          const clamped =
-                            Number.isFinite(parsed) && parsed >= 1 && parsed <= 600
-                              ? Math.round(parsed)
-                              : activeQuestion.timeLimitSec;
-                          setQuestionTimeInput(String(clamped));
-                          if (clamped !== activeQuestion.timeLimitSec) {
-                            updateQuestion(activeQuestion.id, { timeLimitSec: clamped });
-                          }
-                        }}
-                        aria-label="Waktu kustom dalam detik"
-                        className="w-20 min-h-[42px] rounded-xl border border-[#7cc4ff]/25 bg-[#041524]/65 px-2.5 py-2 text-sm font-bold text-[#f3cf73] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#38a3f8] shrink-0"
-                      />
-                    )}
-                  </div>
-                  {deck.timerRule === 'GLOBAL' && (
-                    <div className="text-[11px] text-amber-200/90 leading-snug">
-                      Mode saat ini: Seragam {deck.defaultTimeSec === 0 ? 'Tanpa Batas' : `${deck.defaultTimeSec} dtk`}.{' '}
-                      <button
-                        type="button"
-                        onClick={() => updateDeck((prev) => ({ ...prev, timerRule: 'PER_QUESTION' }))}
-                        className="underline font-bold text-[#f3cf73] hover:text-white"
-                      >
-                        Pakai waktu per soal
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                <div className="sm:col-span-3 space-y-1.5">
-                  <label className="block text-xs font-semibold text-[#9ad2ff]">
-                    Poin Benar
-                  </label>
-                  <input
-                    type="number"
-                    min={10}
-                    max={1000}
-                    step={10}
-                    value={activeQuestion.points}
-                    onChange={(e) => {
-                      const parsed = Number(e.target.value);
-                      if (Number.isFinite(parsed) && parsed >= 10) {
-                        updateQuestion(activeQuestion.id, {
-                          points: Math.min(1000, Math.round(parsed)),
-                        });
-                      }
-                    }}
-                    className="w-full min-h-[42px] rounded-xl border border-[#7cc4ff]/25 bg-[#041524]/65 px-3.5 py-2 text-sm font-bold text-[#f3cf73] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#38a3f8]"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-[#9ad2ff]">
-                  Teks Pertanyaan
-                </label>
-                <textarea
-                  rows={4}
-                  value={activeQuestion.questionText}
-                  onChange={(e) =>
-                    updateQuestion(activeQuestion.id, { questionText: e.target.value })
-                  }
-                  placeholder="Ketik pertanyaan di sini..."
-                  className="w-full rounded-xl border border-[#7cc4ff]/25 bg-[#041524]/65 px-4 py-3 text-[16px] font-semibold text-white leading-relaxed placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-[#38a3f8]"
-                />
-              </div>
-
-              <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="block text-xs font-semibold text-[#9ad2ff]">
-                    Pilihan Jawaban (Pilih satu sebagai Kunci Benar)
-                  </label>
-                  {activeQuestion.options.length < 6 && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateQuestion(activeQuestion.id, {
-                          options: [...activeQuestion.options, ''],
-                        })
-                      }
-                      className="text-xs font-bold text-[#f3cf73] hover:underline inline-flex items-center gap-1"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Tambah Pilihan</span>
-                    </button>
-                  )}
-                </div>
-
-                <div className="space-y-2.5">
-                  {activeQuestion.options.map((opt, optIdx) => {
-                    const isKey = activeQuestion.correctIndex === optIdx;
-                    return (
-                      <div
-                        key={optIdx}
-                        className={`rounded-xl border p-3 flex flex-col sm:flex-row sm:items-start gap-2.5 ${
-                          isKey
-                            ? 'border-emerald-400/55 bg-emerald-500/12'
-                            : 'border-white/12 bg-[#041524]/50'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateQuestion(activeQuestion.id, {
-                              correctIndex: optIdx,
-                            })
-                          }
-                          className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
-                            isKey
-                              ? 'bg-emerald-400 border-emerald-300 text-[#041524]'
-                              : 'bg-white/[0.06] border-white/20 text-[#9ad2ff] hover:bg-white/[0.12]'
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                    <div className="space-y-1.5 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="px-2.5 py-0.5 rounded-md bg-[#e5b94c] text-[#041524] font-extrabold tabular-nums">
+                          #{idx + 1}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md border font-bold text-[11px] ${
+                            isActiveInQuiz
+                              ? 'bg-emerald-500/18 border-emerald-400/45 text-emerald-200'
+                              : 'bg-white/[0.06] border-white/15 text-white/65'
                           }`}
                         >
-                          <span className="font-extrabold">
-                            {String.fromCharCode(65 + optIdx)}
-                          </span>
-                          {isKey && <Check className="w-3.5 h-3.5" />}
-                          <span>{isKey ? 'Kunci Benar' : 'Jadikan Kunci'}</span>
+                          {isActiveInQuiz ? 'Tampil di Kuis' : 'Cadangan'}
+                        </span>
+                        <span className="font-bold text-[#9ad2ff]">{q.topic}</span>
+                        <span className="text-white/35">·</span>
+                        <span className="text-white/75 tabular-nums">
+                          {effectiveSec === 0 ? 'Tanpa batas' : `${effectiveSec} dtk`}
+                        </span>
+                        <span className="text-white/35">·</span>
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 font-bold">
+                          <Check className="w-3 h-3" />
+                          <span>Jawaban Benar: {correctLetter}</span>
+                        </span>
+                      </div>
+
+                      <h4 className="text-sm sm:text-[15.5px] font-bold text-white leading-relaxed">
+                        {q.questionText}
+                      </h4>
+                    </div>
+
+                    {/* Tombol Aksi: Urut, Edit, Hapus */}
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={idx === 0 || saving}
+                        onClick={() => void handleMoveQuestion(idx, -1)}
+                        className="h-9 w-9 rounded-lg border border-white/15 text-white/80 hover:bg-white/10 disabled:opacity-30 flex items-center justify-center"
+                        title="Geser ke atas"
+                      >
+                        <ArrowUp className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx >= deck.questions.length - 1 || saving}
+                        onClick={() => void handleMoveQuestion(idx, 1)}
+                        className="h-9 w-9 rounded-lg border border-white/15 text-white/80 hover:bg-white/10 disabled:opacity-30 flex items-center justify-center"
+                        title="Geser ke bawah"
+                      >
+                        <ArrowDown className="w-4 h-4" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleStartEditQuestion(idx)}
+                        className="h-9 px-3 rounded-lg border border-[#7cc4ff]/40 bg-[#38a3f8]/15 text-[#9ad2ff] hover:text-white hover:bg-[#38a3f8]/25 text-xs font-bold inline-flex items-center gap-1.5"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
+
+                      {!isConfirmingDelete ? (
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeleteIndex(idx)}
+                          disabled={deck.questions.length <= 1 || saving}
+                          className="h-9 px-3 rounded-lg border border-rose-400/35 bg-rose-500/12 text-rose-200 hover:bg-rose-500/25 text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-35"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Hapus</span>
                         </button>
-
-                        <textarea
-                          rows={2}
-                          value={opt}
-                          onChange={(e) => {
-                            const nextOpts = activeQuestion.options.map((o, i) =>
-                              i === optIdx ? e.target.value : o
-                            );
-                            updateQuestion(activeQuestion.id, { options: nextOpts });
-                          }}
-                          placeholder={`Isi pilihan ${String.fromCharCode(65 + optIdx)}...`}
-                          className="flex-1 rounded-lg border border-white/15 bg-[#041524]/60 px-3 py-2 text-[14.5px] text-white placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-[#38a3f8]"
-                        />
-
-                        {activeQuestion.options.length > 2 && (
+                      ) : (
+                        <div className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/60 bg-rose-500/20 px-2 py-1">
+                          <span className="text-[11px] font-bold text-rose-100">
+                            Hapus?
+                          </span>
                           <button
                             type="button"
-                            onClick={() => {
-                              const filtered = activeQuestion.options.filter(
-                                (_, i) => i !== optIdx
-                              );
-                              let nextCorrect = activeQuestion.correctIndex;
-                              if (optIdx === activeQuestion.correctIndex) {
-                                nextCorrect = 0;
-                              } else if (optIdx < activeQuestion.correctIndex) {
-                                nextCorrect -= 1;
-                              }
-                              updateQuestion(activeQuestion.id, {
-                                options: filtered,
-                                correctIndex: Math.min(nextCorrect, filtered.length - 1),
-                              });
-                            }}
-                            className="p-2 rounded-lg text-rose-300/80 hover:text-rose-200 hover:bg-rose-500/15 self-end sm:self-start"
-                            title="Hapus pilihan ini"
+                            onClick={() => void handleConfirmDeleteQuestion(idx)}
+                            className="px-2 py-1 rounded bg-rose-500 text-white text-[11px] font-extrabold hover:bg-rose-600"
                           >
-                            <Trash2 className="w-4 h-4" />
+                            Ya
                           </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+                          <button
+                            type="button"
+                            onClick={() => setPendingDeleteIndex(null)}
+                            className="px-2 py-1 rounded bg-white/15 text-white text-[11px] font-bold hover:bg-white/25"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
 
-              <div className="rounded-2xl border border-[#e5b94c]/35 bg-[#041524]/65 p-4 sm:p-5 space-y-4">
-                <div className="text-xs font-bold uppercase tracking-wider text-[#f3cf73]">
-                  Pengaturan Penjelasan Pertanyaan Ini
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  {(['TOGGLE', 'AUTO_AFTER_ANSWER', 'HIDDEN'] as ExplanationDisplayMode[]).map(
-                    (modeKey) => {
-                      const active = activeQuestion.explanationMode === modeKey;
-                      const info = EXPLANATION_MODE_LABELS[modeKey];
+                  {/* Ringkasan Pilihan A-D dengan Indikator Benar */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {q.options.slice(0, 4).map((optText, optIdx) => {
+                      const isKey = optIdx === q.correctIndex;
+                      const letter = OPTION_LETTERS[optIdx] ?? String(optIdx + 1);
                       return (
-                        <button
-                          key={modeKey}
-                          type="button"
-                          onClick={() =>
-                            updateQuestion(activeQuestion.id, {
-                              explanationMode: modeKey,
-                            })
-                          }
-                          className={`p-3 rounded-xl border text-left transition-colors ${
-                            active
-                              ? 'bg-[#38a3f8]/25 border-[#7cc4ff] text-white'
-                              : 'bg-white/[0.04] border-white/12 text-white/75 hover:bg-white/[0.08]'
+                        <div
+                          key={optIdx}
+                          className={`rounded-lg border px-3 py-2 text-xs flex items-start gap-2 ${
+                            isKey
+                              ? 'border-emerald-400/55 bg-emerald-500/14 text-emerald-100 font-semibold'
+                              : 'border-white/10 bg-white/[0.03] text-white/75'
                           }`}
                         >
-                          <div className="text-[12.5px] font-bold flex items-center justify-between gap-1">
-                            <span>{info.label}</span>
-                            {active && <Check className="w-3.5 h-3.5 text-[#f3cf73] shrink-0" />}
-                          </div>
-                          <p className="text-[11.5px] text-white/65 mt-1 leading-snug">
-                            {info.description}
-                          </p>
-                        </button>
+                          <span
+                            className={`w-5 h-5 rounded flex items-center justify-center text-[11px] font-extrabold shrink-0 ${
+                              isKey
+                                ? 'bg-emerald-400 text-[#041524]'
+                                : 'bg-white/10 text-[#9ad2ff]'
+                            }`}
+                          >
+                            {letter}
+                          </span>
+                          <span className="leading-snug">{optText}</span>
+                        </div>
                       );
-                    }
+                    })}
+                  </div>
+
+                  {q.explanation.trim().length > 0 && (
+                    <div className="rounded-lg border border-[#e5b94c]/30 bg-[#0b2d4a]/55 px-3 py-2 text-xs text-white/85 flex items-start gap-2">
+                      <BookOpen className="w-3.5 h-3.5 text-[#f3cf73] shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold text-[#f3cf73]">
+                          Pembahasan ({EXPLANATION_MODE_LABELS[q.explanationMode].shortLabel}):{' '}
+                        </span>
+                        <span>{q.explanation}</span>
+                      </div>
+                    </div>
                   )}
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-[#9ad2ff]">
-                    Isi Penjelasan (Opsional — Langsung Muncul di Tampilan Mahasiswi)
-                  </label>
-                  <textarea
-                    rows={4}
-                    value={activeQuestion.explanation}
-                    onChange={(e) =>
-                      updateQuestion(activeQuestion.id, {
-                        explanation: e.target.value,
-                      })
-                    }
-                    placeholder="Tulis penjelasan atau dalil pendukung yang akan tampil saat tombol 'Lihat Penjelasan' dibuka..."
-                    className="w-full rounded-xl border border-[#7cc4ff]/25 bg-[#0b2d4a]/70 px-3.5 py-2.5 text-sm text-white placeholder:text-white/40 leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#38a3f8]"
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={handleAddQuestion}
-                  className="min-h-[42px] px-4 py-2 rounded-xl border border-[#7cc4ff]/35 text-[#9ad2ff] hover:text-white hover:bg-white/[0.06] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Tambah Pertanyaan Baru</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void handleSaveAll()}
-                  className="min-h-[42px] px-5 py-2 rounded-xl font-bold text-xs sm:text-sm text-[#041524] inline-flex items-center gap-1.5 hover:brightness-105 disabled:opacity-60"
-                  style={{
-                    background: 'linear-gradient(135deg, #f3cf73 0%, #e5b94c 100%)',
-                  }}
-                >
-                  <Save className="w-4 h-4" />
-                  <span>
-                    {saving ? 'Menyimpan...' : 'Simpan & Terapkan ke Mahasiswi'}
-                  </span>
-                </button>
-              </div>
-            </div>
+                </article>
+              );
+            })
           )}
-        </section>
-      </div>
+        </div>
+      </section>
 
       {confirmResetOpen && (
         <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
@@ -1029,9 +1123,9 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
             className="max-w-md w-full rounded-[20px] border border-[#e5b94c]/40 p-6 space-y-4 text-left shadow-2xl"
             style={{ backgroundColor: '#07223a' }}
           >
-            <h3 className="text-lg font-bold text-white">Kembalikan Soal Awal?</h3>
+            <h3 className="text-lg font-bold text-white">Reset ke Soal Bawaan?</h3>
             <p className="text-sm text-[#9ad2ff] leading-relaxed">
-              Tindakan ini akan mengganti seluruh pertanyaan yang ada dengan {DEFAULT_NADIA_QUESTIONS.length} soal awal materi Ulumul Qur’an II. Pertanyaan tambahan yang Anda buat akan terhapus.
+              Tindakan ini akan mengembalikan seluruh daftar soal menjadi {DEFAULT_NADIA_QUESTIONS.length} soal bawaan materi Ulumul Qur’an II. Soal tambahan atau editan Anda akan digantikan oleh daftar bawaan.
             </p>
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
@@ -1046,7 +1140,7 @@ export const QuizBankEditorPanel: React.FC<QuizBankEditorPanelProps> = ({
                 onClick={() => void handleConfirmReset()}
                 className="min-h-[40px] px-4 py-2 rounded-xl bg-rose-500 text-white text-xs font-bold hover:bg-rose-600"
               >
-                Ya, Kembalikan Soal Awal
+                Ya, Reset ke Soal Bawaan
               </button>
             </div>
           </div>

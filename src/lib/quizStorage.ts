@@ -1,10 +1,63 @@
 import {
   createDefaultNadiaQuizDeck,
+  DEFAULT_NADIA_QUESTIONS,
   sanitizeNadiaQuizDeck,
   type DeckTimerRule,
   type NadiaQuizDeck,
   type NadiaQuizQuestion,
 } from './nadiaQuizData';
+
+export const QUIZ_QUESTIONS_STORAGE_KEY = 'quizQuestions';
+
+export function loadStoredQuizQuestions(): NadiaQuizQuestion[] {
+  const defaults = DEFAULT_NADIA_QUESTIONS.map((q) => ({
+    ...q,
+    options: [...q.options],
+  }));
+
+  if (typeof window === 'undefined') {
+    return defaults;
+  }
+
+  try {
+    const raw = window.localStorage.getItem(QUIZ_QUESTIONS_STORAGE_KEY);
+    if (!raw) {
+      try {
+        window.localStorage.setItem(QUIZ_QUESTIONS_STORAGE_KEY, JSON.stringify(defaults));
+      } catch {
+        // Abaikan jika penyimpanan browser penuh atau dibatasi
+      }
+      return defaults;
+    }
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return defaults;
+    }
+    const sanitized = sanitizeNadiaQuizDeck({ questions: parsed }).questions;
+    return sanitized.length > 0 ? sanitized : defaults;
+  } catch {
+    return defaults;
+  }
+}
+
+export function saveStoredQuizQuestions(questions: NadiaQuizQuestion[]): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    window.localStorage.setItem(QUIZ_QUESTIONS_STORAGE_KEY, JSON.stringify(questions));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function resetStoredQuizQuestions(): NadiaQuizQuestion[] {
+  const defaults = DEFAULT_NADIA_QUESTIONS.map((q) => ({
+    ...q,
+    options: [...q.options],
+  }));
+  saveStoredQuizQuestions(defaults);
+  return defaults;
+}
 
 export interface PublicQuizConfig {
   title: string;
@@ -208,13 +261,19 @@ export async function loadQuizDeck(adminToken: string): Promise<NadiaQuizDeck> {
     throw new Error('ADMIN_UNAUTHORIZED');
   }
   if (!res.ok) {
-    throw new Error('Gagal memuat bank soal.');
+    const fallbackDeck = createDefaultNadiaQuizDeck();
+    fallbackDeck.questions = loadStoredQuizQuestions();
+    return fallbackDeck;
   }
   const data = (await res.json()) as { deck?: unknown };
   if (data.deck) {
-    return sanitizeNadiaQuizDeck(data.deck);
+    const sanitized = sanitizeNadiaQuizDeck(data.deck);
+    saveStoredQuizQuestions(sanitized.questions);
+    return sanitized;
   }
-  return createDefaultNadiaQuizDeck();
+  const fallbackDeck = createDefaultNadiaQuizDeck();
+  fallbackDeck.questions = loadStoredQuizQuestions();
+  return fallbackDeck;
 }
 
 export async function saveQuizDeck(
@@ -228,6 +287,8 @@ export async function saveQuizDeck(
     ...deck,
     updatedAtMs: Date.now(),
   });
+
+  saveStoredQuizQuestions(payload.questions);
 
   const res = await fetch('/api/kelompok12/quiz', {
     method: 'PUT',
@@ -246,7 +307,9 @@ export async function saveQuizDeck(
   }
   const data = (await res.json()) as { deck?: unknown };
   if (data.deck) {
-    return { deck: sanitizeNadiaQuizDeck(data.deck), savedToServer: true };
+    const saved = sanitizeNadiaQuizDeck(data.deck);
+    saveStoredQuizQuestions(saved.questions);
+    return { deck: saved, savedToServer: true };
   }
   return { deck: payload, savedToServer: true };
 }
@@ -266,8 +329,11 @@ export async function resetQuizDeckToDefault(adminToken: string): Promise<NadiaQ
   }
   const data = (await res.json()) as { deck?: unknown };
   if (data.deck) {
-    return sanitizeNadiaQuizDeck(data.deck);
+    const restored = sanitizeNadiaQuizDeck(data.deck);
+    saveStoredQuizQuestions(restored.questions);
+    return restored;
   }
+  resetStoredQuizQuestions();
   return createDefaultNadiaQuizDeck();
 }
 

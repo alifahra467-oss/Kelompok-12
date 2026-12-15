@@ -573,7 +573,7 @@ const AdminDashboardContent: React.FC = () => {
               className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#7cc4ff]/35 bg-[#0b2d4a]/80 text-[#9ad2ff] hover:text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
             >
               <PenLine className="w-4 h-4" />
-              <span>Tambah / Edit Soal</span>
+              <span>Kelola Bank Soal</span>
             </button>
 
             <button
@@ -666,7 +666,7 @@ const AdminDashboardContent: React.FC = () => {
               }`}
             >
               <PenLine className="w-4 h-4" />
-              <span>Bank Soal &amp; Penjelasan</span>
+              <span>Kelola Bank Soal</span>
             </button>
           </div>
 
@@ -1519,7 +1519,7 @@ const AdminDashboardContent: React.FC = () => {
                   >
                     <div className="text-sm font-bold">Sesuai Waktu Masing-masing Soal</div>
                     <div className="text-xs text-white/65 mt-1">
-                      Mengikuti durasi detik yang diatur per pertanyaan di tab Bank Soal &amp; Penjelasan.
+                      Mengikuti durasi detik yang diatur per pertanyaan di tab Kelola Bank Soal.
                     </div>
                   </button>
                 </div>
@@ -1592,7 +1592,7 @@ const AdminDashboardContent: React.FC = () => {
 
               <div className="space-y-3 border-t border-white/10 pt-5">
                 <label className="block text-xs font-bold uppercase tracking-wider text-[#9ad2ff]">
-                  Jumlah Pertanyaan Per Peserta
+                  Jumlah Pertanyaan Per Peserta (Maksimal {deck?.questions.length ?? 27} Soal)
                 </label>
 
                 <div className="flex flex-wrap gap-2">
@@ -1714,7 +1714,7 @@ const AdminDashboardContent: React.FC = () => {
                   }}
                 >
                   <PenLine className="w-4 h-4" />
-                  <span>Buka Kelola Soal &amp; Penjelasan</span>
+                  <span>Buka Kelola Bank Soal</span>
                 </button>
               </aside>
 
