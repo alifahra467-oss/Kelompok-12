@@ -9,6 +9,7 @@
 6. Buzzer claims (`buzzer_claims/{claimId}`) are strictly create-once (`!exists(...)`) and atomically paired with `buzzer_proofs/{claimId}`, ensuring at most one winning team per buzzer attempt.
 7. Score updates and undos are exclusively performed by `isLecturer()` via atomic Firestore transactions.
 8. Active quiz configuration in `settings/quizConfig` (timer mode, default duration, question count, and active question bank) MUST be readable via `get` by participants for real-time cross-device sync, and writable/deletable ONLY by verified approved lecturers (`isLecturer()`) with strict server timestamp validation.
+9. Standalone quiz participant records in `quiz_participants/{participantId}` (including optional `nim` and `contact` PII) MUST only be readable (`get`, `list`) and deletable (`delete`) by `isLecturer()`, and updates MUST prove knowledge of the participant's SHA-256 `writeSecretHash` via `writeProof`.
 
 ## 2. The "Dirty Dozen" Attack Payloads (All Must Fail with PERMISSION_DENIED)
 1. Unauthenticated read of `/questions_private/q1` (Answer key leak attempt).
@@ -25,3 +26,4 @@
 12. Second student attempting to overwrite or update an already-claimed `buzzer_claims/q1_a1`.
 13. Student or unverified user attempting to overwrite `/settings/quizConfig` to change `defaultTime` or questions.
 14. Attacker attempting to inject ghost fields or forged `updatedByEmail` / `updatedAt` timestamps into `/settings/quizConfig`.
+15. Unauthenticated user listing `/quiz_participants` or updating another student's score without matching `writeProof`.

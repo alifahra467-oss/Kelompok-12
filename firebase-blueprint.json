@@ -495,6 +495,57 @@
         "updatedByEmail",
         "updatedAt"
       ]
+    },
+    "QuizParticipant": {
+      "title": "QuizParticipant",
+      "description": "Standalone quiz participant progress and scoreboard record readable exclusively by Admin.",
+      "type": "object",
+      "properties": {
+        "participantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "nim": { "type": "string", "maxLength": 40 },
+        "contact": { "type": "string", "maxLength": 120 },
+        "avatarId": { "type": "number" },
+        "questionIds": { "type": "array" },
+        "firstQuestionId": { "type": "string", "maxLength": 128 },
+        "answeredCount": { "type": "number" },
+        "correctCount": { "type": "number" },
+        "totalScore": { "type": "number" },
+        "currentStreak": { "type": "number" },
+        "bestStreak": { "type": "number" },
+        "questionOutcomes": { "type": "array" },
+        "questionResults": { "type": "array" },
+        "accuracy": { "type": "number" },
+        "status": { "type": "string", "enum": ["PLAYING", "FINISHED"] },
+        "writeSecretHash": { "type": "string", "minLength": 64, "maxLength": 64 },
+        "writeProof": { "type": "string", "maxLength": 256 },
+        "startedAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "finishedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "participantId",
+        "name",
+        "avatarId",
+        "questionIds",
+        "firstQuestionId",
+        "answeredCount",
+        "correctCount",
+        "totalScore",
+        "currentStreak",
+        "bestStreak",
+        "questionOutcomes",
+        "questionResults",
+        "accuracy",
+        "status",
+        "writeSecretHash",
+        "startedAtMs",
+        "updatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -605,6 +656,10 @@
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/QuizSettingsConfig" },
       "description": "Real-time quiz settings and question bank configuration synchronized by Admin to all devices."
+    },
+    "/quiz_participants/{participantId}": {
+      "schema": { "$ref": "#/entities/QuizParticipant" },
+      "description": "Standalone quiz participant progress and scoreboard entries readable and deletable only by Admin."
     }
   }
 }

@@ -496,6 +496,44 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidQuizParticipant(data) {
+      return data.keys().hasAll([
+          'participantId', 'name', 'avatarId', 'questionIds', 'firstQuestionId',
+          'answeredCount', 'correctCount', 'totalScore', 'currentStreak', 'bestStreak',
+          'questionOutcomes', 'questionResults', 'accuracy', 'status', 'writeSecretHash',
+          'startedAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'participantId', 'name', 'nim', 'contact', 'avatarId', 'questionIds', 'firstQuestionId',
+          'answeredCount', 'correctCount', 'totalScore', 'currentStreak', 'bestStreak',
+          'questionOutcomes', 'questionResults', 'accuracy', 'status', 'writeSecretHash',
+          'writeProof', 'startedAtMs', 'updatedAtMs', 'finishedAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.participantId) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 60 &&
+        (!('nim' in data) || (data.nim is string && data.nim.size() <= 40)) &&
+        (!('contact' in data) || (data.contact is string && data.contact.size() <= 120)) &&
+        data.avatarId is number && data.avatarId >= 0 && data.avatarId <= 20 &&
+        data.questionIds is list && data.questionIds.size() >= 1 && data.questionIds.size() <= 500 &&
+        data.firstQuestionId is string && data.firstQuestionId.size() >= 1 && data.firstQuestionId.size() <= 128 &&
+        data.answeredCount is number && data.answeredCount >= 0 && data.answeredCount <= 500 &&
+        data.correctCount is number && data.correctCount >= 0 && data.correctCount <= 500 &&
+        data.totalScore is number && data.totalScore >= 0 && data.totalScore <= 1000000 &&
+        data.currentStreak is number && data.currentStreak >= 0 && data.currentStreak <= 500 &&
+        data.bestStreak is number && data.bestStreak >= 0 && data.bestStreak <= 500 &&
+        data.questionOutcomes is list && data.questionOutcomes.size() >= 1 && data.questionOutcomes.size() <= 500 &&
+        data.questionResults is list && data.questionResults.size() >= 1 && data.questionResults.size() <= 500 &&
+        data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 100 &&
+        data.status in ['PLAYING', 'FINISHED'] &&
+        data.writeSecretHash is string && data.writeSecretHash.size() == 64 &&
+        (!('writeProof' in data) || (data.writeProof is string && data.writeProof.size() <= 256)) &&
+        data.startedAtMs is number && data.startedAtMs > 0 &&
+        data.updatedAtMs is number && data.updatedAtMs > 0 &&
+        (!('finishedAtMs' in data) || data.finishedAtMs == null || data.finishedAtMs is number) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // 1. Course
     match /course/{courseId} {
       allow get: if isValidId(courseId);
@@ -887,6 +925,30 @@ service cloud.firestore {
         incoming().updatedByEmail == request.auth.token.email &&
         incoming().updatedAt == request.time;
       allow delete: if isLecturer() && isValidId(settingId);
+    }
+
+    // 20. Quiz Participants (Papan Skor & Daftar Peserta untuk mode standalone Netlify/GitHub Pages)
+    match /quiz_participants/{participantId} {
+      allow get: if isLecturer() && isValidId(participantId);
+      allow list: if isLecturer() && resource.data.participantId is string;
+      allow create: if isValidId(participantId) && isValidQuizParticipant(incoming()) &&
+        incoming().participantId == participantId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(participantId) && isValidQuizParticipant(incoming()) &&
+        incoming().participantId == existing().participantId &&
+        incoming().startedAtMs == existing().startedAtMs &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isLecturer() || (
+            incoming().writeSecretHash == existing().writeSecretHash &&
+            'writeProof' in incoming() &&
+            incoming().writeProof is string &&
+            incoming().writeProof.size() >= 16 &&
+            hashing.sha256(incoming().writeProof).toHexString().lower() == existing().writeSecretHash.lower()
+          )
+        );
+      allow delete: if isLecturer() && isValidId(participantId);
     }
   }
 }
